@@ -353,4 +353,4 @@
   global.SPOOLO.LENS_MODEL = LENS_MODEL;
   global.SPOOLO.lensModel = lensModel;
   global.SPOOLO.render = render;
-})(window);
+})(typeof window !== 'undefined' ? window : self);

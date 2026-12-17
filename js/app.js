@@ -11,17 +11,30 @@
   /* 成片 WebGL 上下文惰性创建：首屏只编译预览 shader，避免启动时同步创建
      第二个 WebGL 上下文 + 5 个 shader 阻塞首帧；空闲时预热，首次拍照直接复用。 */
   var gpuDevelop = null, gpuDevelopTried = false;
+  var gpuDevelopRetry = false;
   function getGpuDevelop() {
     if (gpuDevelopTried) return gpuDevelop;
     gpuDevelopTried = true;
     try { gpuDevelop = S.GLDevelop ? S.GLDevelop() : null; } catch (e) { gpuDevelop = null; }
     return gpuDevelop;
   }
+
+  function rebuildGpuDevelop() {
+    if (gpuDevelop && gpuDevelop.dispose) {
+      try { gpuDevelop.dispose(); } catch (e) { /* 旧上下文已失效，忽略 */ }
+    }
+    gpuDevelop = null;
+    gpuDevelopTried = false;
+    return getGpuDevelop();
+  }
   var FRAMES_PER_ROLL = 36;
   var PREFS_KEY = 'spoolo.prefs.v1';
   /* 缩略图直接从冲印完成的原图缩放：720px 让影集格子（约 165 CSS × DPR3）
      与灯箱（约 282 CSS × DPR3）的缩小倍率接近，颗粒图案同源、观感一致 */
   var THUMB_W = 720;
+  /* CPU 兜底（软件 WebGL / WebGL 丢失）优先保证成片速度：GPU 路径仍按源分辨率
+     最高 1920；CPU 路径把长边压到 1280，避免低端机上“最后一步”等太久。 */
+  var CPU_MAX_LONG_EDGE = 1280;
 
   var $ = function (sel, root) { return (root || document).querySelector(sel); };
   var $$ = function (sel, root) {
@@ -69,6 +82,13 @@
     procTitle: '',
     procNote: ''
   };
+
+  /* LUT / CPU 成片 Worker：不可用或被安全策略拦截时，下面所有调用都会回到
+     原来的主线程路径，功能不丢，只是会重新出现长任务。 */
+  var spectralWorker = null, spectralWorkerTried = false, spectralWorkerReady = null;
+  var spectralWorkerFailed = false, spectralWorkerSeq = 0;
+  var spectralWorkerPending = Object.create(null);
+  var spectralBakeSerial = 0;
 
   var prefs = loadPrefs();
   state.ev = prefs.ev;
@@ -179,10 +199,13 @@
   function ensureSpectralData() {
     if (S.Spektra && S.SPEKTRA_DATA) return Promise.resolve();
     if (state.spectralLoadPromise) return state.spectralLoadPromise;
-    state.spectralLoadPromise = loadScriptOnce('js/spektra-data.js?v=1.25.0')
-      .then(function () { return loadScriptOnce('js/spektra.js?v=1.25.0'); })
+    state.spectralLoadPromise = loadScriptOnce('js/spektra-data.js?v=1.27.1')
+      .then(function () { return loadScriptOnce('js/spektra.js?v=1.27.1'); })
       .then(function () {
         if (!S.Spektra || !S.SPEKTRA_DATA) throw new Error('spectral-data-missing');
+        /* setData() 会原地解码并替换 base64 字符串；先把未解码的快照交给
+           Worker，避免 Worker 再对 Float32Array 调 atob。 */
+        getSpectralWorker(S.SPEKTRA_DATA);
         S.Spektra.setData(S.SPEKTRA_DATA);
       })
       .catch(function (err) {
@@ -191,6 +214,100 @@
       });
     return state.spectralLoadPromise;
   }
+
+  /* Worker 只负责两件重活：33³ LUT 烘焙、CPU 成片像素循环。
+     数据传输用 structured clone：render 的源图必须留一份在主线程，Worker
+     失败时才能安全回退；bake 的结果才用 transfer。 */
+  function getSpectralWorker(data) {
+    if (spectralWorkerTried) return spectralWorker;
+    spectralWorkerTried = true;
+    var payload = data || S.SPEKTRA_DATA;
+    if (typeof Worker !== 'function' || !payload) return null;
+    try {
+      var w = new Worker('js/spektra-worker.js?v=1.27.1');
+      spectralWorker = w;
+      spectralWorkerReady = new Promise(function (resolve) {
+        w.onmessage = function (e) {
+          var m = e.data || {};
+          if (m.type === 'ready') {
+            if (m.ok === false) spectralWorkerFailed = true;
+            resolve(m.ok !== false);
+            return;
+          }
+          if (m.id == null) return;
+          var p = spectralWorkerPending[m.id];
+          if (!p) return;
+          delete spectralWorkerPending[m.id];
+          if (m.type === 'error') p.reject(new Error(m.message || 'worker-error'));
+          else p.resolve(m.lut != null ? m.lut : m.data);
+        };
+        w.onerror = function () {
+          spectralWorkerFailed = true;
+          resolve(false);
+          Object.keys(spectralWorkerPending).forEach(function (id) {
+            spectralWorkerPending[id].reject(new Error('worker-failed'));
+          });
+          spectralWorkerPending = Object.create(null);
+        };
+        w.postMessage({ type: 'init', data: payload });
+      });
+    } catch (e) {
+      spectralWorker = null;
+      spectralWorkerReady = null;
+    }
+    return spectralWorker;
+  }
+
+  function bakeSpectral(filmId, paperId) {
+    var w = getSpectralWorker();
+    if (!w || !spectralWorkerReady || spectralWorkerFailed) {
+      return Promise.resolve().then(function () {
+        return S.Spektra.bake(filmId, paperId, 33);
+      });
+    }
+    return spectralWorkerReady.then(function (ready) {
+      if (!ready || spectralWorkerFailed) return S.Spektra.bake(filmId, paperId, 33);
+      return new Promise(function (resolve, reject) {
+        var id = ++spectralWorkerSeq;
+        spectralWorkerPending[id] = { resolve: resolve, reject: reject };
+        try {
+          w.postMessage({ type: 'bake', id: id, filmId: filmId, paperId: paperId, size: 33 });
+        } catch (e) {
+          delete spectralWorkerPending[id];
+          reject(e);
+        }
+      });
+    }).catch(function () {
+      return S.Spektra.bake(filmId, paperId, 33);
+    });
+  }
+
+  function renderCpu(data, w, h, film, opts) {
+    var worker = getSpectralWorker();
+    if (!worker || !spectralWorkerReady || spectralWorkerFailed) {
+      return Promise.resolve().then(function () {
+        return S.render(data, w, h, film, opts);
+      });
+    }
+    return spectralWorkerReady.then(function (ready) {
+      if (!ready || spectralWorkerFailed) return S.render(data, w, h, film, opts);
+      return new Promise(function (resolve, reject) {
+        var id = ++spectralWorkerSeq;
+        spectralWorkerPending[id] = { resolve: resolve, reject: reject };
+        try {
+          worker.postMessage({ type: 'render', id: id, data: data, w: w, h: h, film: film, opts: opts });
+        } catch (e) {
+          delete spectralWorkerPending[id];
+          reject(e);
+        }
+      });
+    }).then(function (out) {
+      return out instanceof ArrayBuffer ? new Uint8ClampedArray(out) : out;
+    }).catch(function () {
+      return S.render(data, w, h, film, opts);
+    });
+  }
+
   var PAPER_CODES = {
     kodak_portra_endura: 'ENDURA',
     kodak_endura_premier: 'PREMIER',
@@ -268,8 +385,11 @@
   function commitSpectralBake(filmId, paperId) {
     if (!S.Spektra) return;
     var prevFilm = state.spectralFilmId;
-    try {
-      state.spectralLut = S.Spektra.bake(filmId, paperId, 33);
+    var serial = ++spectralBakeSerial;
+    setSpectralStatus('正在计算 ' + spectralFilmLabel(filmId) + ' × ' + spectralPaperName(paperId) + ' …');
+    bakeSpectral(filmId, paperId).then(function (lut) {
+      if (serial !== spectralBakeSerial) return;
+      state.spectralLut = lut;
       state.spectralFilmId = filmId;
       state.spectralPaperId = paperId;
       state.spectralPendingFilm = filmId;
@@ -291,7 +411,8 @@
         el.canister.classList.add('swapping');
         if (state.live || state.source !== 'none') Sound.play('tick');
       }
-    } catch (e) {
+    }).catch(function () {
+      if (serial !== spectralBakeSerial) return;
       state.spectralLut = null;
       state.spectralFilmObj = null;
       state.spectralError = '光谱 LUT 计算失败，请换一组胶卷 / 相纸重试';
@@ -301,7 +422,7 @@
       renderPaperList();
       refreshPreview();
       toast('光谱 LUT 计算失败，请换一组胶卷 / 相纸重试');
-    }
+    });
   }
   function queueSpectralBake(filmId, paperId) {
     if (!S.Spektra) return;
@@ -319,6 +440,7 @@
     state.spectralError = '';
     setSpectralStatus('正在载入光谱数据…');
     ensureSpectralData().then(function () {
+      getSpectralWorker();
       var films = S.Spektra.films(), papers = S.Spektra.papers();
       var fid = prefs.spectralFilm, pid = prefs.spectralPaper, i, hasF = false, hasP = false;
       for (i = 0; i < films.length; i++) if (films[i].id === fid) hasF = true;
@@ -398,6 +520,7 @@
     toast: $('#toast'),
     toastText: $('#toastText'),
     toastUndo: $('#toastUndo'),
+    liveAnnounce: $('#liveAnnounce'),
     fileInput: $('#fileInput'),
     peekImg: $('#peekImg'),
     peekEmpty: $('#peekEmpty'),
@@ -1523,6 +1646,7 @@
       /* 画面已经抓到手，立刻落盘编号：即使随后刷新 / 关页，下一次也不会
          重复使用同一个 ROLL / # 号；若期间用户已经回卷，则只记录旧卷，不动新卷 */
       advanceFrame(capture);
+      announce(t('已拍摄第 ' + pad2(capture.frameNo) + ' 张，正在冲印'));
       /* 编号已经写进 localStorage，可以让下一个标签页/下一次快门拿锁了 */
       releaseCaptureLock(release);
 
@@ -1540,15 +1664,18 @@
       if (hint) flashHintShown = true;
 
       openProcessing(film, function () {
-        develop(best.canvas, best.W, best.H, film, {
+        var developed = null;
+        return develop(best.canvas, best.W, best.H, film, {
           ev: capture.ev + rescueEv, lens: true, halation: true, bloom: true, grain: prefs.grain, vignette: true, leak: true,
           seed: seed, dateStamp: capture.date, flash: flashAmt, spectralLut: capture.spectralLut
-        });
-        /* 完整图与同源缩略图只读同一画布，可并行编码；不改变分辨率、颗粒图案或 JPEG 质量。 */
-        return Promise.all([
-          toBlob(best.canvas, 0.92),
-          scaledThumb(best.canvas).catch(function () { return null; })
-        ]).then(function (encoded) {
+        }).then(function (out) {
+          developed = out;
+          /* 完整图与同源缩略图只读同一画布，可并行编码；不改变颗粒图案或 JPEG 质量。 */
+          return Promise.all([
+            toBlob(developed.canvas, 0.92),
+            scaledThumb(developed.canvas).catch(function () { return null; })
+          ]);
+        }).then(function (encoded) {
           var blob = encoded[0], thumb = encoded[1];
           if (!blob) throw new Error('jpeg-encode-failed');
           var frame = {
@@ -1567,14 +1694,14 @@
             spectralPaperName: film.positive ? '直接扫描' : spectralPaperName(capture.spectralPaper),
             flash: flashKind ? 1 : 0,
             flashKind: flashKind,
-            w: best.W,
-            h: best.H,
+            w: developed.W,
+            h: developed.H,
             date: capture.date,
             ts: Date.now(),
             blob: blob,
             thumb: thumb || blob,
             /* 记录缩略图实际宽度；旧底片没有这个字段，打开影集时会按需重建 */
-            thumbW: thumb ? Math.min(THUMB_W, best.W) : best.W
+            thumbW: thumb ? Math.min(THUMB_W, developed.W) : developed.W
           };
           return Store.add(frame).then(function () {
             frame.persisted = Store.lastAddPersisted !== false;
@@ -1662,16 +1789,44 @@
     var gpu = getGpuDevelop();
     if (gpu) {
       try { gpuOk = gpu.render(canvas, W, H, film, opts); } catch (e) { gpuOk = false; }
+      /* 离屏上下文可能在拍几张后被系统回收；重建一次，避免后续全部退化成
+         较慢的 CPU 兜底。重建成功后再拍才允许下一次重试。 */
+      if (!gpuOk && !gpuDevelopRetry) {
+        gpuDevelopRetry = true;
+        gpu = rebuildGpuDevelop();
+        if (gpu) {
+          try { gpuOk = gpu.render(canvas, W, H, film, opts); } catch (e) { gpuOk = false; }
+        }
+      }
     }
     if (gpuOk) {
+      gpuDevelopRetry = false;
       cc.drawImage(gpu.canvas, 0, 0, W, H);
-    } else {
-      var d = cc.getImageData(0, 0, W, H);
-      S.render(d.data, W, H, film, opts);
-      cc.putImageData(d, 0, 0);
+      if (opts && opts.dateStamp) stampDate(cc, W, H);
+      return Promise.resolve({ canvas: canvas, W: W, H: H });
     }
-    if (opts && opts.dateStamp) stampDate(cc, W, H);
-    return canvas;
+
+    /* CPU 兜底降采样：GPU 路径不受影响；成片、缩略图、尺寸元数据一起用
+       降采样后的画布，避免出现“文件是 1280、元数据写 1920”的错位。 */
+    var outW = W, outH = H, renderCanvas = canvas;
+    var scale = Math.min(1, CPU_MAX_LONG_EDGE / Math.max(W, H));
+    if (scale < 1) {
+      outW = Math.max(1, Math.round(W * scale));
+      outH = Math.max(1, Math.round(H * scale));
+      renderCanvas = document.createElement('canvas');
+      renderCanvas.width = outW;
+      renderCanvas.height = outH;
+      var rctx = renderCanvas.getContext('2d');
+      rctx.imageSmoothingQuality = 'high';
+      rctx.drawImage(canvas, 0, 0, outW, outH);
+    }
+    var rc = renderCanvas.getContext('2d');
+    var d = rc.getImageData(0, 0, outW, outH);
+    return renderCpu(d.data, outW, outH, film, opts).then(function (out) {
+      rc.putImageData(new ImageData(new Uint8ClampedArray(out), outW, outH), 0, 0);
+      if (opts && opts.dateStamp) stampDate(rc, outW, outH);
+      return { canvas: renderCanvas, W: outW, H: outH };
+    });
   }
 
   /* 日期打印：老式小型机的橙红 LED 印记 */
@@ -1773,15 +1928,18 @@
       processingInert = {
         cam: cam ? !!cam.inert : false,
         lab: !!el.lab.inert,
-        skip: skip ? !!skip.inert : false
+        skip: skip ? !!skip.inert : false,
+        toast: !!el.toast.inert
       };
       if (cam) cam.inert = true;
       el.lab.inert = true;
       if (skip) skip.inert = true;
+      el.toast.inert = true;
     } else if (processingInert) {
       if (cam) cam.inert = processingInert.cam;
       el.lab.inert = processingInert.lab;
       if (skip) skip.inert = processingInert.skip;
+      el.toast.inert = processingInert.toast;
       processingInert = null;
       var target = processingReturnFocus;
       processingReturnFocus = null;
@@ -1794,8 +1952,8 @@
   function openProcessing(film, work) {
     var bar = el.procBar;
     var steps = $$('.proc-steps li');
-    var dur = 240, t0 = performance.now();
-    var result = null, error = null;
+    var dur = 700, t0 = performance.now();
+    var result = null, error = null, workDone = false, slowNote = false;
     /* workPromise 一开始就存在（工作在下一帧启动），避免首帧前拿到 null 的竞态；
        result/error 先于 finish 注册，收尾时一定已经就绪。 */
     var workPromise = new Promise(function (resolve, reject) {
@@ -1803,16 +1961,20 @@
         Promise.resolve().then(work).then(resolve, reject);
       });
     });
-    workPromise.then(function (v) { result = v; }, function (e) { error = e; });
 
     /* 先取消 hidden，再更新文案：读屏的 live region 才能捕获到这次内容变化 */
     el.processing.hidden = false;
-    state.procTitle = film.process + ' 冲印中';
+    state.procTitle = film.process + (film.positive ? ' 扫描中' : ' 冲印中');
     state.procNote = '按「' + film.code + '」的光谱曲线还原色彩…';
     el.procTitle.textContent = t(state.procTitle);
     el.procNote.textContent = t(state.procNote);
     bar.style.width = '0';
-    steps.forEach(function (s) { s.className = ''; });
+    var stepLabels = film.positive ? ['曝光', '显影', '定影', '扫描'] : ['曝光', '显影', '定影', '干燥'];
+    steps.forEach(function (s, i) {
+      s.className = '';
+      s.setAttribute('data-i18n', stepLabels[i]);
+      s.textContent = t(stepLabels[i]);
+    });
     /* 冲印是全局模态：若暗房抽屉还开着，先收起，避免两套 inert/焦点状态互相覆盖 */
     if (el.lab.classList.contains('open')) closeLab();
     setProcessingInert(true);
@@ -1820,18 +1982,28 @@
 
     return new Promise(function (resolve, reject) {
       var done = false;
+      workPromise.then(function (v) { result = v; workDone = true; finish(); },
+        function (e) { error = e; workDone = true; finish(); });
       function finish() {
         if (done) return;
         done = true;
         steps.forEach(function (s) { s.className = 'done'; });
-        state.procNote = '冲洗完成，正在挂起晾干';
+        if (error) {
+          state.procTitle = '冲印失败';
+          state.procNote = '冲印失败，请再试一次';
+        } else {
+          state.procTitle = film.positive ? '扫描完成' : '冲印完成';
+          state.procNote = '照片已存入影集';
+        }
+        el.procTitle.textContent = t(state.procTitle);
         el.procNote.textContent = t(state.procNote);
+        announce(t(state.procTitle));
         setTimeout(function () {
           el.processing.hidden = true;
           bar.style.width = '0';
           setProcessingInert(false);
           if (error) reject(error); else resolve(result);
-        }, 40);
+        }, error ? 500 : 300);
       }
       function tick() {
         var progress = Math.min(1, (performance.now() - t0) / dur);
@@ -1840,8 +2012,15 @@
         steps.forEach(function (s, i) {
           s.className = i < si ? 'done' : i === si ? 'on' : '';
         });
+        /* 工作先完成就立刻收遮罩；工作还在跑时，动画走完 700ms 后进入最后一步，
+           并明确提示是在编码 / 保存，而不是看起来“卡死”。 */
+        if (workDone) { finish(); return; }
         if (progress < 1) { requestAnimationFrame(tick); return; }
-        /* 工作完成即收遮罩：Promise 回调取代每 60ms 轮询，动画只作为最短展示时间 */
+        if (!slowNote) {
+          slowNote = true;
+          state.procNote = '正在编码与保存…';
+          el.procNote.textContent = t(state.procNote);
+        }
         workPromise.then(finish, finish);
       }
       requestAnimationFrame(tick);
@@ -2556,6 +2735,11 @@
     if (!b) return;
     if (isMobile()) b.setAttribute('aria-haspopup', 'dialog');
     else b.removeAttribute('aria-haspopup');
+    var c = $('#canister');
+    if (c) {
+      if (isMobile()) c.setAttribute('aria-haspopup', 'dialog');
+      else c.removeAttribute('aria-haspopup');
+    }
   }
 
   /* 断点切回桌面时收起移动端抽屉，恢复页面滚动（否则 overflow:hidden 会一直留着） */
@@ -2643,8 +2827,16 @@
   /* ======================================================================
      Toast
      ====================================================================== */
+  function announce(text) {
+    var node = el.liveAnnounce;
+    if (!node) return;
+    node.textContent = '';
+    setTimeout(function () { node.textContent = t(text); }, 0);
+  }
+
   var toastTimer = null, toastHideTimer = null, toastAction = null;
   var toastMessage = '', toastActionLabel = '';
+  var toastReturnFocus = null;
 
   /* 原生 dialog 位于 top layer，普通 fixed 元素会被它整体盖住；
      灯箱打开时把 Toast 临时挂到 dialog 内部，关闭时再搬回 body */
@@ -2653,8 +2845,61 @@
     if (el.toast.parentNode !== host) host.appendChild(el.toast);
   }
 
+  function toastHasFocus() {
+    return !!(el.toast && el.toast.contains(document.activeElement));
+  }
+
+  /* Toast 消失时不能把焦点丢回 body：优先回到触发它的控件，否则回到
+     当前模态（灯箱 / 快门）。 */
+  function restoreToastFocus() {
+    var target = toastReturnFocus;
+    toastReturnFocus = null;
+    if (target && target !== document.body && target !== document.documentElement &&
+        target.focus && document.documentElement.contains(target) && target.getClientRects().length) {
+      try { target.focus({ preventScroll: true }); } catch (e) { target.focus(); }
+      return;
+    }
+    if (el.lightbox.open) {
+      try { el.lightbox.focus({ preventScroll: true }); } catch (e) { /* 忽略 */ }
+    } else if (el.albumImport && el.albumImport.getClientRects().length) {
+      try { el.albumImport.focus({ preventScroll: true }); } catch (e) { /* 忽略 */ }
+    } else if (el.shutter) {
+      try { el.shutter.focus({ preventScroll: true }); } catch (e) { /* 忽略 */ }
+    }
+  }
+
+  function hideToast() {
+    if (el.toast.hidden) return;
+    if (toastHasFocus()) {
+      return;
+    }
+    el.toast.classList.remove('show');
+    clearTimeout(toastTimer);
+    clearTimeout(toastHideTimer);
+    toastHideTimer = setTimeout(function () {
+      el.toast.hidden = true;
+      toastAction = null;
+      toastHideTimer = null;
+      toastMessage = '';
+      toastActionLabel = '';
+      var active = document.activeElement;
+      /* 焦点离开 Toast 后若停在 body/html，说明它没有落到任何真实控件，
+         此时恢复触发点；若用户已经点进别的控件，就不要抢焦点。 */
+      if (!active || active === document.body || active === document.documentElement) restoreToastFocus();
+    }, 240);
+  }
+
+  function scheduleToastHide() {
+    clearTimeout(toastTimer);
+    clearTimeout(toastHideTimer);
+    toastHideTimer = null;
+    if (toastHasFocus()) return;
+    toastTimer = setTimeout(hideToast, toastAction ? 6000 : 2600);
+  }
+
   function toast(msg, actionLabel, action) {
     placeToast();
+    if (!toastHasFocus()) toastReturnFocus = document.activeElement;
     toastMessage = msg;
     toastActionLabel = actionLabel || '';
     /* 先取消 hidden 再改文案：live region 在隐藏状态下写内容，读屏可能不播报 */
@@ -2671,19 +2916,7 @@
     requestAnimationFrame(function () {
       requestAnimationFrame(function () { el.toast.classList.add('show'); });
     });
-    clearTimeout(toastTimer);
-    clearTimeout(toastHideTimer);
-    toastHideTimer = null;
-    toastTimer = setTimeout(function () {
-      el.toast.classList.remove('show');
-      toastAction = null;
-      toastHideTimer = setTimeout(function () {
-        el.toast.hidden = true;
-        toastHideTimer = null;
-        toastMessage = '';
-        toastActionLabel = '';
-      }, 240);
-    }, actionLabel ? 6000 : 2600);
+    scheduleToastHide();
   }
 
   /* ======================================================================
@@ -2856,6 +3089,20 @@
       }
     });
 
+    /* 单字符快捷键只在对应控件聚焦时生效（WCAG 2.1.4），不再劫持整个 document */
+    var shortcutMap = { flip: 'f', timer: 't', grid: 'g', date: 'd', sound: 'm' };
+    Object.keys(shortcutMap).forEach(function (act) {
+      var b = $('.fn[data-act="' + act + '"]');
+      if (!b) return;
+      b.addEventListener('keydown', function (e) {
+        if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+        if (e.key && e.key.toLowerCase() === shortcutMap[act]) {
+          e.preventDefault();
+          b.click();
+        }
+      });
+    });
+
     /* EV 垂直滚轮：上下拖动 / 鼠标滚轮持续拨动，按 1/3 档吸附 */
     var evDragging = false;
     var evStartY = 0;
@@ -2969,6 +3216,12 @@
     });
 
     el.canister.addEventListener('click', function () { openLab('films'); });
+    el.canister.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        openLab('films');
+      }
+    });
 
     /* 回卷 */
     $('#rewind').addEventListener('click', function () {
@@ -3082,17 +3335,38 @@
       wakePreview();
     });
 
-    el.toastUndo.addEventListener('click', function () {
-      if (toastAction) {
-        var fn = toastAction;
-        toastAction = null;
-        clearTimeout(toastTimer);
-        clearTimeout(toastHideTimer);
-        toastHideTimer = null;
-        el.toast.classList.remove('show');
-        el.toast.hidden = true;
-        fn();
+    el.toast.addEventListener('focusin', function () {
+      clearTimeout(toastTimer);
+      clearTimeout(toastHideTimer);
+      toastHideTimer = null;
+      if (!el.toast.hidden) el.toast.classList.add('show');
+    });
+    el.toast.addEventListener('focusout', function () {
+      if (!toastHasFocus()) {
+        scheduleToastHide();
       }
+    });
+
+    /* 冲印遮罩是全局模态且没有内部控件：Tab 不应逃到 body，结束后再归还焦点 */
+    el.processing.addEventListener('keydown', function (e) {
+      if (e.key !== 'Tab') return;
+      e.preventDefault();
+      try { el.processing.focus({ preventScroll: true }); } catch (err) { el.processing.focus(); }
+    });
+
+    el.toastUndo.addEventListener('click', function () {
+      if (!toastAction) return;
+      var fn = toastAction;
+      toastAction = null;
+      clearTimeout(toastTimer);
+      clearTimeout(toastHideTimer);
+      toastHideTimer = null;
+      el.toast.classList.remove('show');
+      el.toast.hidden = true;
+      toastMessage = '';
+      toastActionLabel = '';
+      fn();
+      restoreToastFocus();
     });
 
     /* 移动端抽屉打开时：Tab 焦点在抽屉内循环，配合背景 inert 不逃逸 */
@@ -3115,7 +3389,7 @@
       }
     });
 
-    /* 键盘快捷键：带修饰键的组合留给浏览器，长按不重复触发 */
+    /* 全局只保留 Esc；单字符快捷键绑定到对应控件，避免劫持整个 document */
     document.addEventListener('keydown', function (e) {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.repeat) return;
@@ -3127,19 +3401,7 @@
         if (e.key === 'Escape') { e.preventDefault(); closeLab(); }
         return;
       }
-      /* 单字符快捷键忽略大小写：Caps Lock 或 Shift+G/F/T/D/M 也应生效 */
-      var k = e.key && e.key.length === 1 ? e.key.toLowerCase() : e.key;
-      if (k === ' ' || k === 'Enter') {
-        if (e.target === document.body || e.target === el.shutter) {
-          e.preventDefault();
-          shoot();
-        }
-      } else if (k === 'g') { $('.fn[data-act="grid"]').click(); }
-      else if (k === 'f') { $('.fn[data-act="flip"]').click(); }
-      else if (k === 't') { $('.fn[data-act="timer"]').click(); }
-      else if (k === 'd') { $('.fn[data-act="date"]').click(); }
-      else if (k === 'm') { $('.fn[data-act="sound"]').click(); }
-      else if (k === 'Escape') { closeLab(); }
+      if (e.key === 'Escape') closeLab();
     });
 
     /* 尺寸变化 */

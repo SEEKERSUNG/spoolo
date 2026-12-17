@@ -8,7 +8,7 @@
   align-items: center;
   justify-content: center;
   gap: 7px;
-  min-height: 40px;
+  min-height: 44px;
   padding: 8px 13px;
   border-radius: 999px;
   border: 1px solid oklch(100% 0 0 / 0.14);
@@ -53,6 +53,7 @@
   display: grid;
   justify-items: center;
   gap: 4px;
+  min-width: 44px;
   padding: 0;
   border: 0;
   background: transparent;
@@ -110,12 +111,12 @@
 .plate .lang-switch {
   position: relative;
   align-self: flex-start;
-  flex: 0 0 40px;
+  flex: 0 0 44px;
   margin-top: 2px;
   display: grid;
   place-items: center;
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   padding: 0;
   border: 0;
   border-radius: 50%;
@@ -151,7 +152,7 @@
 }
 .plate .lang-switch:active { transform: translateY(1px); }
 @media (max-width: 340px) {
-  .plate .lang-switch { flex-basis: 36px; width: 36px; height: 36px; margin-top: 4px; font-size: 9px; }
+  .plate .lang-switch { flex-basis: 44px; width: 44px; height: 44px; margin-top: 4px; font-size: 9px; }
 }
 @media (max-width: 999px) and (orientation: landscape) and (max-height: 720px) {
   .plate .lang-switch { margin-top: -2px; }
@@ -168,6 +169,8 @@
   padding: 8px 9px 8px 18px;
   border-radius: 10px;
   overflow: hidden;
+  cursor: pointer;
+  touch-action: manipulation;
   background:
     linear-gradient(180deg, oklch(92% 0.018 86), oklch(82% 0.026 80) 62%, oklch(76% 0.030 78));
   color: var(--paper-ink);
@@ -205,12 +208,12 @@
 }
 .canister-name {
   font-size: 12px;
-  color: oklch(40% 0.018 62);
+  color: oklch(34% 0.018 62);
 }
 .canister-meta {
   font: 400 9px/1.4 var(--font-mono);
   letter-spacing: 0.1em;
-  color: oklch(48% 0.018 62);
+  color: oklch(34% 0.018 62);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -260,6 +263,7 @@
   align-content: center;
   gap: 2px;
   min-height: 48px;
+  min-width: 44px;
   padding: 0 4px 3px;
   border: 0;
   background: transparent;
@@ -403,7 +407,7 @@
 .ev-wheel {
   position: relative;
   flex: none;
-  width: 30px;
+  width: 44px;
   height: 54px;
   border-radius: 8px;
   background: linear-gradient(180deg, oklch(10% 0.012 60), oklch(16% 0.012 62));
@@ -575,7 +579,9 @@
 }
 .sheet-close {
   margin-left: auto;
-  padding: 6px 10px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 8px 12px;
   border: 0;
   border-radius: 999px;
   background: oklch(100% 0 0 / 0.07);
@@ -594,6 +600,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-width: 44px;
   min-height: 44px;
   padding: 0 12px;
   border: 0;
@@ -795,7 +802,7 @@
   backdrop-filter: blur(8px);
 }
 .album-batch[hidden] { display: none; }
-.album-batch .chip { min-height: 34px; padding: 6px 10px; font-size: 11px; }
+.album-batch .chip { min-height: 44px; padding: 6px 10px; font-size: 11px; }
 .batch-count {
   margin-right: auto;
   font: 500 11px/1.2 var(--font-mono);
@@ -987,6 +994,7 @@
   backdrop-filter: blur(4px);
 }
 .processing[hidden] { display: none; }
+.processing:focus { outline: none; }
 .proc-card {
   width: min(360px, 100%);
   padding: 22px 20px;
@@ -1060,7 +1068,10 @@
 }
 .lightbox::backdrop { background: oklch(0% 0 0 / 0.8); backdrop-filter: blur(8px); }
 .lightbox:not([open]) { display: none; }
-.lightbox:focus { outline: none; }
+.lightbox:focus {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
 
 .lb-stage {
   position: relative;
@@ -1105,8 +1116,8 @@
   z-index: 2;
   display: grid;
   place-items: center;
-  width: 34px;
-  height: 34px;
+  width: 44px;
+  height: 44px;
   padding: 0;
   border: 1px solid oklch(100% 0 0 / 0.2);
   border-radius: 50%;
@@ -1138,7 +1149,7 @@
   font: 400 11px/1.6 var(--font-mono);
   color: var(--txt-3);
 }
-.lb-meta dt { color: oklch(100% 0 0 / 0.4); }
+.lb-meta dt { color: oklch(100% 0 0 / 0.55); }
 .lb-meta dd { margin: 0; }
 .lb-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
 .btn {
@@ -1154,7 +1165,7 @@
 }
 .btn:hover { border-color: oklch(100% 0 0 / 0.3); }
 .btn:active { transform: translateY(1px); }
-.btn.primary { background: linear-gradient(180deg, oklch(64% 0.15 34), var(--red-deep)); border-color: oklch(70% 0.15 34); }
+.btn.primary { background: linear-gradient(180deg, oklch(52% 0.15 32), var(--red-deep)); border-color: oklch(62% 0.15 32); }
 .btn.danger { color: oklch(80% 0.14 30); border-color: oklch(56% 0.15 30 / 0.5); }
 .btn.ghost { background: transparent; color: var(--txt-2); }
 
@@ -1192,12 +1203,14 @@
 }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 .toast button {
+  min-width: 44px;
+  min-height: 44px;
   border: 0;
   background: transparent;
   color: var(--amber);
   font-size: 13px;
   cursor: pointer;
-  padding: 4px 6px;
+  padding: 0 8px;
   white-space: nowrap;
   pointer-events: auto;
 }
@@ -1295,7 +1308,7 @@
     gap: 8px;
   }
   .frame .vf-notice .link {
-    min-height: 32px;
+    min-height: 44px;
     padding: 0 12px;
     font-size: 10.5px;
   }
@@ -1380,8 +1393,125 @@
     flex: none;
   }
   .frame .vf-notice[data-kind="empty"] .link {
-    min-height: 30px;
+    min-height: 44px;
     padding: 0 7px;
     font-size: 10px;
   }
+}
+
+/* ---------- 矮横屏：左取景、右控制台，快门固定在首屏内 ---------- */
+@media (max-width: 999px) and (orientation: landscape) and (max-height: 680px) and (min-width: 600px) {
+  .stage {
+    padding: 8px 12px calc(8px + env(safe-area-inset-bottom));
+  }
+  .camera { max-width: 700px; }
+
+  .plate { padding: 5px 12px; }
+  .rewind-cap, .roll-cap { width: 32px; height: 32px; }
+  .plate .lang-switch {
+    width: 44px;
+    height: 44px;
+    flex-basis: 44px;
+    margin-top: 0;
+  }
+
+  /* 取景器与右侧胶片仓 / 控制台并排，避免纵向堆叠把快门推到首屏外 */
+  .shell {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 210px;
+    grid-template-rows: auto 1fr;
+    column-gap: 12px;
+    row-gap: 8px;
+    padding: 10px 12px;
+  }
+  .viewfinder {
+    grid-column: 1;
+    grid-row: 1 / 3;
+    width: 100%;
+    max-width: calc((100vh - 120px) * 1.5 + 36px);
+    max-width: calc((100dvh - 120px) * 1.5 + 36px);
+    margin: 0 auto;
+  }
+
+  .chamber {
+    grid-column: 2;
+    grid-row: 1;
+    grid-template-columns: 44px minmax(0, 1fr) 44px;
+    gap: 6px;
+    margin-top: 0;
+  }
+  .chamber .roll-knob { width: 44px; }
+  .chamber .roll-cap { width: 36px; height: 36px; }
+  .chamber .engrave { font-size: 7px; letter-spacing: 0.14em; }
+  .chamber .canister {
+    min-height: 48px;
+    padding: 4px 8px;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .chamber .canister-name,
+  .chamber .canister-meta,
+  .chamber .canister-bars { display: none; }
+  .chamber .canister-code { font-size: 13px; line-height: 1.1; }
+  .chamber .canister-swatch { width: 6px; }
+  .chamber .chip {
+    position: relative;
+    width: 44px;
+    min-width: 44px;
+    height: 44px;
+    min-height: 44px;
+    padding: 4px 2px;
+    border-radius: 10px;
+    flex-direction: column;
+    gap: 2px;
+    font-size: 8px;
+    letter-spacing: 0;
+    line-height: 1.1;
+  }
+  .chamber .chip-icon { width: 14px; height: 14px; }
+  .chamber .chip-count {
+    position: absolute;
+    top: 2px;
+    right: 3px;
+    padding: 1px 3px;
+    font-size: 7px;
+    line-height: 1.1;
+    border-radius: 4px;
+  }
+
+  .deck {
+    grid-column: 2;
+    grid-row: 2;
+    align-self: start;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 0;
+    padding: 8px;
+    border-radius: 14px;
+  }
+  .fn-row {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 4px;
+  }
+  .fn {
+    width: auto;
+    min-width: 44px;
+    min-height: 48px;
+  }
+  .release {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    gap: 6px;
+    margin-top: 6px;
+  }
+  .ev { flex-direction: column; gap: 2px; }
+  .ev-read { min-width: 0; padding: 0; }
+  .ev-read .engrave { display: none; }
+  .ev-value { font-size: 9px; line-height: 1; }
+  .ev-wheel { width: 44px; height: 44px; }
+  .shutter { width: 70px; height: 70px; }
+  .shutter-core { width: 42px; height: 42px; }
+  .peek { width: 48px; height: 48px; padding: 3px; }
+  .peek-empty { font-size: 7px; }
 }

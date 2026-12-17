@@ -41,7 +41,7 @@
   --line: oklch(38% 0.010 70);
   --txt: oklch(93% 0.012 86);
   --txt-2: oklch(77% 0.014 82);
-  --txt-3: oklch(62% 0.014 82);
+  --txt-3: oklch(70% 0.014 82);
   --focus: oklch(80% 0.14 235);
 
   /* 字体 */
@@ -110,6 +110,11 @@ button, input, select { font: inherit; color: inherit; }
   color: oklch(82% 0.012 88 / 0.55);
   text-shadow: 0 1px 0 oklch(100% 0 0 / 0.35);
 }
+/* 顶盖是亮铝：同一枚浅色刻字在亮底上几乎没有对比度，单独改成深墨色 */
+.plate .engrave {
+  color: oklch(30% 0.014 70);
+  text-shadow: 0 1px 0 oklch(100% 0 0 / 0.35);
+}
 
 .skip {
   position: fixed;
@@ -117,6 +122,9 @@ button, input, select { font: inherit; color: inherit; }
   left: 8px;
   z-index: 999;
   transform: translateY(-200%);
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
   padding: 10px 16px;
   border-radius: 999px;
   background: var(--paper);
@@ -205,7 +213,7 @@ button, input, select { font: inherit; color: inherit; }
 /* 手机竖屏：取景框竖过来（3:4，贴合 CMOS 的 4:3 转 90°）。功能键收成取景框两侧的
    紧凑按键，曝光 / 快门 / 影集合并成一块底部控制面板，机身留白由网格均匀分配 */
 @media (max-width: 999px) and (orientation: portrait) {
-  :root { --rail: 42px; --perf-w: 10px; }
+  :root { --rail: 44px; --perf-w: 10px; }
 
   .shell {
     display: grid;
@@ -273,7 +281,7 @@ button, input, select { font: inherit; color: inherit; }
       oklch(100% 0 0 / 0.09) 88%, transparent);
   }
   .shell .fn {
-    width: 38px;
+    width: 44px;
     height: 49px;
     min-height: 0;
     padding: 0 0 3px;
@@ -285,12 +293,12 @@ button, input, select { font: inherit; color: inherit; }
   .chamber {
     grid-row: 2;
     grid-column: 1 / -1;
-    grid-template-columns: 42px minmax(0, 1fr) 54px;
+    grid-template-columns: 44px minmax(0, 1fr) 54px;
     align-items: center;
     gap: 7px;
     margin-top: 0;
   }
-  .chamber .roll-knob { width: 42px; align-self: center; }
+  .chamber .roll-knob { width: 44px; align-self: center; }
   .chamber .roll-cap { width: 36px; height: 36px; }
   .chamber .engrave { font-size: 8px; letter-spacing: 0.18em; }
   .chamber .canister {
@@ -487,14 +495,14 @@ button, input, select { font: inherit; color: inherit; }
 .maker-sub {
   font: 400 8px/1 var(--font-mono);
   letter-spacing: 0.16em;
-  color: oklch(44% 0.012 76 / 0.85);
+  color: oklch(30% 0.012 76);
   text-shadow: 0 1px 0 oklch(100% 0 0 / 0.4);
 }
 .maker-meta {
   margin-top: 1px;
   font: 400 8px/1.25 var(--font-mono);
   letter-spacing: 0.05em;
-  color: oklch(44% 0.012 76 / 0.78);
+  color: oklch(30% 0.012 76);
   text-shadow: 0 1px 0 oklch(100% 0 0 / 0.4);
   white-space: nowrap;
 }
@@ -543,13 +551,13 @@ html[lang="en"] .proc-steps li { font-size: 10px; }
 }
 .counter-sub {
   font: 400 8px/1 var(--font-mono);
-  color: oklch(70% 0.10 68 / 0.75);
+  color: oklch(74% 0.10 68 / 0.85);
 }
 .counter-roll {
   grid-column: 1 / -1;
   font: 400 8px/1 var(--font-mono);
   letter-spacing: 0.08em;
-  color: oklch(64% 0.08 68 / 0.7);
+  color: oklch(70% 0.08 68 / 0.85);
 }
 
 /* 机身蒙皮 */
@@ -608,7 +616,7 @@ html[lang="en"] .proc-steps li { font-size: 10px; }
   left: 50%;
   font: 400 7px/1 var(--font-mono);
   letter-spacing: 0.2em;
-  color: oklch(85% 0.03 80 / 0.42);
+  color: oklch(85% 0.03 80 / 0.7);
   white-space: nowrap;
 }
 
@@ -754,7 +762,9 @@ html[lang="en"] .proc-steps li { font-size: 10px; }
 }
 .vf-notice-actions { display: flex; align-items: center; gap: 6px; flex: none; }
 .vf-notice .link {
-  padding: 3px 7px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 10px;
   border: 1px solid oklch(100% 0 0 / 0.24);
   border-radius: 999px;
   background: transparent;

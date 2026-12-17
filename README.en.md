@@ -2,7 +2,7 @@
 
 # SPOOLO · A Film Camera in Your Browser
 
-> **Version v1.25.0**
+> **Version v1.27.1**
 > Try it online: <https://seekersung.github.io/spoolo/>
 > Source repository: <https://github.com/SEEKERSUNG/spoolo>
 > Technical documentation: [TECHNICAL.md](TECHNICAL.md)
@@ -76,13 +76,13 @@ See [THIRD_PARTY.md](THIRD_PARTY.md) for full attribution, modification notes, a
 - **Mechanical feel**: synthesized sound effects (a two-stage shutter click plus low-frequency thunk, dial clicks, and rewind sounds, all generated live with WebAudio and no audio files); exposure compensation from −2 to +2 EV in 1/3-stop increments; self-timer, composition grid, and date imprint.
 - **Flash**: the function key cycles through off / auto / forced; auto mode triggers according to viewfinder brightness. Browsers that support hardware `torch` (mostly Chrome on Android) light the LED directly. Other environments, including Safari on iPhone, automatically fall back to a full-screen fill light, add warm light to the center of the final image, and record the trigger method in the negative’s metadata. The white screen remains for about 0.7 seconds to give the camera’s auto-exposure time to respond; if the image is still very dark after the flash, SPOOLO takes another, brighter frame and compensates by up to 4 EV. Note: with the rear camera, the phone’s screen faces away from the subject and cannot illuminate it. On an iPhone without hardware LED support for the rear camera, SPOOLO can only brighten the image as much as possible and suggest using the front camera or adding ambient light.
 - **36 exposures per roll**: the counter decreases with each shot, a full roll rewinds automatically, and manual rewind is also available.
-- **Darkroom development**: after capture, a four-step animation runs through “Exposure / Development / Fixing / Drying.” The WebGL pipeline applies the spectral LUT, lens softening/chromatic aberration, halation/global bloom, grain, vignetting, light leaks, flash, and date watermark on the GPU. Images are rendered at the lens source resolution (1080×1440 for a phone in portrait, up to a 1920px long edge on desktop), with the CPU pipeline as a fallback.
-- **Faster development**: invisible viewfinder uploads and drawing pause behind the processing overlay, GPU texture storage is reused, and the full JPEG and matching thumbnail are encoded in parallel. Animation waits overlap real work without changing resolution, spectral LUTs, grain, or JPEG quality.
+- **Darkroom development**: after capture, a four-step animation runs through “Exposure / Development / Fixing / Drying” for negative film (the final step is “Scan” for reversal film). The WebGL pipeline applies the spectral LUT, lens softening/chromatic aberration, halation/global bloom, grain, vignetting, light leaks, flash, and date watermark on the GPU. The GPU path uses the source resolution (1080×1440 on a phone in portrait, up to a 1920px long edge on desktop); the CPU fallback caps the long edge at 1280 to keep development responsive.
+- **Faster development**: invisible viewfinder uploads and drawing pause behind the processing overlay, GPU texture storage is reused, and the full JPEG and matching thumbnail are encoded in parallel. The 33³ LUT bake and CPU-development fallback run in a Web Worker when available, with an automatic main-thread fallback. GPU-path resolution is unchanged; the CPU fallback uses a 1280px long edge for speed, with the same spectral LUT, grain, and JPEG quality.
 - **Album**: local IndexedDB storage, with a lightbox for negative metadata, local saving, and deletion with a 6-second undo window. Thumbnails are scaled directly from the 720px final images, so their grain patterns match the images opened in the lightbox. Older negatives are rebuilt on demand in the background when the album opens. Batch management supports multi-select/select all, batch saving (system sharing on mobile; ZIP archives on desktop), and batch deletion with undo.
 - **Import and develop**: send a local photo to the darkroom as a negative and develop it with any film. JPEG / PNG / WebP / GIF / AVIF are supported. HEIC/HEIF, TIFF, camera RAW, and JPEG XL must first be exported as JPEG because browsers cannot decode these formats natively; on failure, the viewfinder explains the specific reason and suggests how to export the image. When a file’s MIME type is empty or `application/octet-stream`, SPOOLO also recognizes explicit image extensions instead of incorrectly rejecting a valid image.
 - **Graceful degradation**: when no camera is available or permission is denied, the viewfinder offers only “Retry” and “Import Negative.” Importing one photo is enough to complete the full capture and development workflow.
 - **Error recovery**: loss of the offscreen WebGL context or a rendering error automatically falls back to the CPU. Album deletion feedback reflects what was actually persisted, supports partial failure and undo, and asynchronous refreshes cannot bring back old photos or duplicate cards.
-- **Responsive and accessible**: a persistent darkroom sidebar on desktop and a bottom drawer on narrow screens; Space for the shutter, `G` for the grid, `F` to flip the camera, `T` for the timer, `D` for the date, `M` for shutter sound, and `Esc` to close panels. The film dial and EV wheel use `role="slider"`, toggles use `aria-pressed`, and `prefers-reduced-motion` is respected.
+- **Responsive and accessible**: a persistent darkroom sidebar on desktop and a bottom drawer on narrow screens; short landscape screens such as 844×390 use a viewfinder-left / controls-right layout so the shutter stays in the first screen. The shutter button supports Space / Enter; `G` for the grid, `F` to flip the camera, `T` for the timer, `D` for the date, and `M` for shutter sound apply only when their control has focus; `Esc` closes panels. The film dial and EV wheel use `role="slider"`, toggles use `aria-pressed`, and `prefers-reduced-motion` is respected.
 
 ## Color Engine
 
@@ -137,6 +137,7 @@ js/i18n.js         English/Chinese dictionary and translation of static text and
 js/films.js         Grain / halation / vignette / light-leak / lens pixel pipeline after the spectral LUT
 js/spektra.js       Spectral film simulation (3D LUT baking and sampling shared by GPU / CPU)
 js/spektra-data.js  Compressed spectral film / paper data (lazily loaded at startup, about 600 KB)
+js/spektra-worker.js  Spectral LUT bake / CPU development Worker
 js/gpu-develop.js   Final-image WebGL pipeline (color / halation / grain / vignette / light leaks / flash)
 js/zip.js           Store-only ZIP packaging for batch saving
 js/store.js         IndexedDB negative storage (falls back to memory when unavailable)

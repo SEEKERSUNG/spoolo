@@ -658,8 +658,17 @@
   /* 8-bit 显示 sRGB 输入 → 曝光补偿 → 3D LUT → 8-bit 显示 sRGB 输出。
      LUT 本身按显示 sRGB 烘焙；EV 在线性光上缩放，等价于上游在胶片 raw 上乘 2^EV。
      输入是 8-bit，用 256 项 s2l 表 + 8192 项 l2s 表替代每像素 6 次 Math.pow。 */
+  var evCache = null, evScale = 1;
   function sampleSrgb(lut, r8, g8, b8, ev, out) {
-    var e = ev ? Math.pow(2, ev) : 1;
+    var e = 1;
+    if (ev) {
+      /* EV 在一次成片里是常量；避免每个像素都做一次 2^ev。 */
+      if (ev !== evCache) {
+        evCache = ev;
+        evScale = Math.pow(2, ev);
+      }
+      e = evScale;
+    }
     if (e === 1) {
       /* EV=0：s2l/l2s 互为反函数，直接按显示 sRGB 查表；
          与 GPU 的 uSpecExp==1 快速路径一致，且零 pow。 */
@@ -761,4 +770,4 @@
       pow10neg: pow10neg
     }
   };
-})(window);
+})(typeof window !== 'undefined' ? window : self);

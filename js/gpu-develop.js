@@ -597,7 +597,7 @@
       }
     }
 
-    return { canvas: canvas, render: render };
+    return { canvas: canvas, render: render, dispose: dispose };
   }
 
   SP.GLDevelop = GLDevelop;

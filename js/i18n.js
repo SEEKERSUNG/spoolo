@@ -72,6 +72,12 @@
     '显影': 'Develop',
     '定影': 'Fix',
     '干燥': 'Dry',
+    '扫描': 'Scan',
+    '扫描完成': 'Scan complete',
+    '冲印完成': 'Development complete',
+    '冲印失败': 'Development failed',
+    '照片已存入影集': 'Photo saved to the album',
+    '正在编码与保存…': 'Encoding and saving…',
     '正在按光谱曲线还原色彩…': 'Restoring colors with spectral curves…',
     '查看照片': 'View photo',
     '关闭灯箱': 'Close lightbox',
@@ -203,6 +209,8 @@
     }],
     [/^已删除 (.+) #(\d+)$/, function (m) { return 'Deleted ' + m[1] + ' #' + m[2]; }],
     [/^(.+) 冲印中$/, function (m) { return 'Developing · ' + m[1]; }],
+    [/^(.+) 扫描中$/, function (m) { return 'Scanning · ' + m[1]; }],
+    [/^已拍摄第 (\d+) 张，正在冲印$/, function (m) { return 'Captured frame ' + m[1] + ' · developing'; }],
     [/^按「(.+)」的光谱曲线还原色彩…$/, function (m) {
       return 'Restoring colors with the ' + m[1] + ' spectral curve…';
     }],

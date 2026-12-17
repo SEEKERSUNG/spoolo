@@ -11,8 +11,8 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Oswald:wght@300;400;500;600&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 <noscript><link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Oswald:wght@300;400;500;600&display=swap" rel="stylesheet"></noscript>
-<link rel="stylesheet" href="css/base.css?v=1.25.0">
-<link rel="stylesheet" href="css/ui.css?v=1.25.0">
+<link rel="stylesheet" href="css/base.css?v=1.27.1">
+<link rel="stylesheet" href="css/ui.css?v=1.27.1">
 </head>
 <body>
 <div class="room" aria-hidden="true"></div>
@@ -38,7 +38,7 @@
           <span class="maker-name">SPOOLO</span>
           <span class="maker-sub">135 FORMAT · MODEL 35S</span>
           <span class="maker-meta">
-            <span>v1.25.0</span><span class="maker-format"> · <span data-i18n="135 胶片相机">135 胶片相机</span></span><span> · </span><a href="https://github.com/SEEKERSUNG/spoolo" target="_blank" rel="noopener">GitHub</a>
+            <span>v1.27.1</span><span class="maker-format"> · <span data-i18n="135 胶片相机">135 胶片相机</span></span><span> · </span><a href="https://github.com/SEEKERSUNG/spoolo" target="_blank" rel="noopener">GitHub</a>
           </span>
         </div>
 
@@ -109,7 +109,7 @@
             <span class="engrave">FILM</span>
           </div>
 
-          <div class="canister" id="canister">
+          <div class="canister" id="canister" role="button" tabindex="0" aria-haspopup="dialog" aria-controls="lab">
             <span class="canister-swatch" id="canSwatch" aria-hidden="true"></span>
             <span class="canister-body">
               <span class="canister-code" id="canCode">···</span>
@@ -129,12 +129,12 @@
         <div class="deck" id="deck" tabindex="-1">
           <div class="fn-row" id="fnRow">
             <div class="rail rail-left">
-              <button class="fn" type="button" data-act="flip" aria-pressed="false">
+              <button class="fn" type="button" data-act="flip" aria-pressed="false" aria-keyshortcuts="F">
                 <span class="led" aria-hidden="true"></span>
                 <svg class="fn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 9.5A6.5 6.5 0 0 1 16 5.6l2 1.9"/><path d="M18 4v3.5h-3.5"/><path d="M19.5 14.5A6.5 6.5 0 0 1 8 18.4l-2-1.9"/><path d="M6 20v-3.5h3.5"/></svg>
                 <span class="fn-label"><span data-i18n="镜头">镜头</span></span>
               </button>
-              <button class="fn" type="button" data-act="timer" aria-pressed="false">
+              <button class="fn" type="button" data-act="timer" aria-pressed="false" aria-keyshortcuts="T">
                 <span class="led" aria-hidden="true"></span>
                 <svg class="fn-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="7"/><path d="M12 9.5V13l2.5 1.8"/><path d="M9 3h6"/></svg>
                 <span class="fn-label"><span data-i18n="定时">定时</span><b class="fn-val" id="timerVal" data-i18n="关">关</b></span>
@@ -144,19 +144,19 @@
                 <svg class="fn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4.5 13.5H10l-1 8.5 8.5-11.5H12l1-8.5z"/></svg>
                 <span class="fn-label"><span data-i18n="闪光">闪光</span><b class="fn-val" id="flashVal" data-i18n="关">关</b></span>
               </button>
-              <button class="fn" type="button" data-act="grid" aria-pressed="true">
+              <button class="fn" type="button" data-act="grid" aria-pressed="true" aria-keyshortcuts="G">
                 <span class="led" aria-hidden="true"></span>
                 <svg class="fn-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2.5"/><path d="M12 4v16M4 12h16"/></svg>
                 <span class="fn-label"><span data-i18n="网格">网格</span></span>
               </button>
             </div>
             <div class="rail rail-right">
-              <button class="fn" type="button" data-act="date" aria-pressed="false">
+              <button class="fn" type="button" data-act="date" aria-pressed="false" aria-keyshortcuts="D">
                 <span class="led" aria-hidden="true"></span>
                 <svg class="fn-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2.5"/><path d="M8 3v4M16 3v4M4 10h16"/><path d="M8.5 14h2M13.5 14h2M8.5 17h2M13.5 17h2"/></svg>
                 <span class="fn-label"><span data-i18n="日期">日期</span></span>
               </button>
-              <button class="fn" type="button" data-act="sound" aria-pressed="true">
+              <button class="fn" type="button" data-act="sound" aria-pressed="true" aria-keyshortcuts="M">
                 <span class="led" aria-hidden="true"></span>
                 <svg class="fn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 10v4h3l4 3V7l-4 3H5z"/><path d="M15.5 9.5a3.5 3.5 0 0 1 0 5"/><path d="M18 7a7 7 0 0 1 0 10"/></svg>
                 <span class="fn-label"><span data-i18n="快门声">快门声</span></span>
@@ -272,7 +272,7 @@
     </div>
 
     <p class="lab-foot">
-      <b>SPOOLO</b> v1.25.0<span>·</span><em data-i18n="135 胶片相机">135 胶片相机</em><span>·</span>
+      <b>SPOOLO</b> v1.27.1<span>·</span><em data-i18n="135 胶片相机">135 胶片相机</em><span>·</span>
       <a href="https://github.com/SEEKERSUNG/spoolo" target="_blank" rel="noopener">GitHub</a>
     </p>
   </aside>
@@ -284,7 +284,7 @@
 <div class="flash-fx" id="flashFx" aria-hidden="true"></div>
 
 <!-- 冲印中 -->
-<div class="processing" id="processing" hidden role="status" aria-live="polite" tabindex="-1">
+<div class="processing" id="processing" hidden role="dialog" aria-modal="true" aria-labelledby="procTitle" aria-describedby="procNote" tabindex="-1">
   <div class="proc-card">
     <p class="proc-title" id="procTitle" data-i18n="C-41 冲印中">C-41 冲印中</p>
     <ol class="proc-steps">
@@ -294,6 +294,8 @@
     <p class="proc-note" id="procNote" data-i18n="正在按光谱曲线还原色彩…">正在按光谱曲线还原色彩…</p>
   </div>
 </div>
+
+<p class="sr-only" id="liveAnnounce" role="status" aria-live="polite" aria-atomic="true"></p>
 
 <!-- 单张查看 -->
 <dialog class="lightbox" id="lightbox" data-i18n-aria-label="查看照片" aria-label="查看照片" tabindex="-1">
@@ -317,18 +319,18 @@
   </div>
 </dialog>
 
-<div class="toast" id="toast" role="status" aria-live="polite" hidden>
-  <span id="toastText" data-i18n="已删除">已删除</span>
+<div class="toast" id="toast" hidden>
+  <span id="toastText" role="status" aria-live="polite" aria-atomic="true" data-i18n="已删除">已删除</span>
   <button type="button" id="toastUndo" data-i18n="撤销" hidden>撤销</button>
 </div>
 
 <input type="file" id="fileInput" class="file-input" accept="image/jpeg,image/png,image/webp,image/gif,image/avif,image/heic,image/heif,image/tiff,.heic,.heif,.tif,.tiff,.dng,.cr2,.cr3,.nef,.arw,.raf,.orf,.rw2,.jxl" tabindex="-1" data-i18n-aria-label="导入底片" aria-label="导入底片">
 
-<script src="js/i18n.js?v=1.25.0"></script>
-<script src="js/films.js?v=1.25.0"></script>
-<script src="js/store.js?v=1.25.0"></script>
-<script src="js/gpu-develop.js?v=1.25.0"></script>
-<script src="js/zip.js?v=1.25.0"></script>
-<script src="js/app.js?v=1.25.0"></script>
+<script src="js/i18n.js?v=1.27.1"></script>
+<script src="js/films.js?v=1.27.1"></script>
+<script src="js/store.js?v=1.27.1"></script>
+<script src="js/gpu-develop.js?v=1.27.1"></script>
+<script src="js/zip.js?v=1.27.1"></script>
+<script src="js/app.js?v=1.27.1"></script>
 </body>
 </html>
