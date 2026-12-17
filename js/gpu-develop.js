@@ -33,9 +33,15 @@
     '                               (ty + 0.5 + p.y) / (uSpecRows * uSpecSize))).rgb;',
     '}',
     'vec3 specSample(vec3 c){',
-    '  vec3 lin = vec3(s2l(c.r), s2l(c.g), s2l(c.b)) * uSpecExp;',
-    '  lin = clamp(lin, 0.0, 1.0);',
-    '  vec3 t = vec3(l2s(lin.r), l2s(lin.g), l2s(lin.b));',
+    '  vec3 t;',
+    '  if (uSpecExp == 1.0) {',
+    '    /* EV=0 时 s2l/l2s 互为反函数，直接省掉每像素 6 次 pow */',
+    '    t = c;',
+    '  } else {',
+    '    vec3 lin = vec3(s2l(c.r), s2l(c.g), s2l(c.b)) * uSpecExp;',
+    '    lin = clamp(lin, 0.0, 1.0);',
+    '    t = vec3(l2s(lin.r), l2s(lin.g), l2s(lin.b));',
+    '  }',
     '  float S = uSpecSize;',
     '  vec2 p = t.rg * (S - 1.0);',
     '  float z = t.b * (S - 1.0);',
@@ -223,6 +229,14 @@
       gl = null;
     }
     if (!gl) return null;
+
+    /* 软件渲染（SwiftShader / llvmpipe / Lavapipe 等）下多 WebGL 上下文容易互相
+       拖垮、纹理上传也偶发 INVALID_VALUE；成片直接回退 CPU，稳定优先。 */
+    try {
+      var dbg = gl.getExtension('WEBGL_debug_renderer_info');
+      var renderer = String(dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER));
+      if (/swiftshader|llvmpipe|lavapipe|softpipe|software/i.test(renderer)) return null;
+    } catch (e) { /* 检测失败按硬件处理 */ }
 
     var colorP = makeProgram(gl, COLOR_FS);
     var lensP = makeProgram(gl, LENS_FS);
@@ -423,8 +437,8 @@
       /* 离屏上下文也可能被系统回收；此时 GL 调用静默无效，若仍返回成功，
          app 会把源画布上尚未冲印的原图直接编码成 JPEG。必须让上层回退 CPU。 */
       if (gl.isContextLost && gl.isContextLost()) return false;
-      /* 只判断本次渲染的错误；WebGL 的 OOM / FBO 不完整通常不抛异常。 */
-      gl.getError();
+      /* 错误只在结尾检查一次：开头再调 getError 可能触发 GPU 同步等待，
+         而上一次 render 结尾已经把错误队列消费干净。 */
       opts = opts || {};
       try {
         ensureSize(w, h);

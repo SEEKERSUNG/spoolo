@@ -15,6 +15,7 @@
     '跳到相机操作区': 'Skip to camera controls',
     'SPOOLO 胶片相机机身': 'SPOOLO film camera body',
     '回卷换新卷': 'Rewind and load a new roll',
+    '回卷换新卷 REWIND': 'Rewind and load a new roll REWIND',
     '135 胶片相机': '135 film camera',
     '张剩余': 'left',
     '未连接镜头': 'No lens connected',
@@ -39,6 +40,7 @@
     '按下快门拍摄': 'Take a photo',
     '打开影集查看上一张': 'Open album to view the latest photo',
     '选择胶卷': 'Select film',
+    '选择胶卷 FILM': 'Select film FILM',
     '正在载入光谱胶卷': 'Loading spectral films',
     '颗粒：开': 'Grain: on',
     '颗粒：关': 'Grain: off',
@@ -53,6 +55,7 @@
     '二十种 spektrafilm 光谱乳剂。换卷即刻生效；负片走相纸扩印，反转片直接扫描胶片。': 'Twenty spektrafilm spectral emulsions. Film changes take effect immediately; negatives are enlarged onto paper, while reversal film is scanned directly.',
     '光谱胶片模拟': 'Spectral film simulation',
     '正在载入…': 'Loading…',
+    '正在读取…': 'Reading…',
     '色彩链与数据来自': 'Color pipeline and data from',
     'SPOOLO 修改（2026）': 'SPOOLO modifications (2026)',
     '八种彩色相纸。相纸决定负片扩印后的色彩与密度响应；反转片直接扫描胶片，不经过相纸。': 'Eight color papers. Paper determines the color and density response of enlarged negatives; reversal film is scanned directly without paper.',
@@ -120,6 +123,7 @@
     '镜头已连接，画面还在缓冲…一直黑屏就点「重试」或切一下前后摄': 'Camera connected; image is still buffering… If it stays black, select “Retry” or switch cameras',
     'HEIC/HEIF 照片在当前浏览器无法解码。请在相册里导出为 JPEG（iPhone 可在分享时选「兼容性最佳」，或设置 → 相机 → 格式 → 兼容性最佳），也可以重试镜头。': 'This browser cannot decode HEIC/HEIF photos. Export as JPEG from your photo library (on iPhone, choose “Most Compatible” when sharing, or Settings → Camera → Formats → Most Compatible), or retry the camera.',
     '浏览器不支持 TIFF。请先导出为 JPEG 或 PNG，也可以重试镜头。': 'This browser does not support TIFF. Export as JPEG or PNG first, or retry the camera.',
+    '当前浏览器可能不支持 AVIF。请导出为 JPEG 或 PNG 后重试，也可以重试镜头。': 'This browser may not support AVIF. Export as JPEG or PNG and try again, or retry the camera.',
     '浏览器不支持相机 RAW。请先在相机或修图软件里导出 JPEG，也可以重试镜头。': 'This browser does not support camera RAW. Export JPEG from your camera or editor first, or retry the camera.',
     '当前浏览器不支持 JPEG XL。请导出为 JPEG 或 PNG，也可以重试镜头。': 'This browser does not support JPEG XL. Export as JPEG or PNG, or retry the camera.',
     '大小未知': 'Unknown size',
@@ -164,7 +168,10 @@
     '手机浏览器只允许 HTTPS 调用镜头 · 也可以导入一张底片': 'Mobile browsers require HTTPS for camera access · You can also import a negative',
     '闪光灯：关闭': 'Flash: off',
     '闪光灯：自动': 'Flash: auto',
-    '闪光灯：强制': 'Flash: forced'
+    '闪光灯：强制': 'Flash: forced',
+    '这张图片过大，请缩小到 40MB 以内再导入': 'This image is too large; resize it under 40 MB before importing',
+    '这张图片分辨率过高，请缩小到 6000 万像素以内再导入': 'This image resolution is too high; resize it under 60 MP before importing',
+    '图片分辨率过高 · 请缩小后再导入': 'Image resolution too high · Resize and try again'
   };
 
   function photos(n) { return Number(n) === 1 ? 'photo' : 'photos'; }
@@ -240,7 +247,8 @@
       var english = language === 'en';
       node.textContent = english ? '简' : 'EN';
       node.lang = english ? 'zh-CN' : 'en';
-      var label = english ? 'Switch to Simplified Chinese' : '切换到英文';
+      /* 可见文字 EN / 简 必须包含在 aria-label 里（WCAG 2.5.3 Label in Name） */
+      var label = english ? '简 · Switch to Simplified Chinese' : '切换到英文 EN';
       node.setAttribute('aria-label', label);
       node.title = label;
     });

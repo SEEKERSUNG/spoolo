@@ -8,8 +8,15 @@
   var Store = S.Store;
   var I18N = S.I18N;
   var t = I18N.t;
-  var gpuDevelop = null;
-  try { gpuDevelop = S.GLDevelop ? S.GLDevelop() : null; } catch (e) { gpuDevelop = null; }
+  /* 成片 WebGL 上下文惰性创建：首屏只编译预览 shader，避免启动时同步创建
+     第二个 WebGL 上下文 + 5 个 shader 阻塞首帧；空闲时预热，首次拍照直接复用。 */
+  var gpuDevelop = null, gpuDevelopTried = false;
+  function getGpuDevelop() {
+    if (gpuDevelopTried) return gpuDevelop;
+    gpuDevelopTried = true;
+    try { gpuDevelop = S.GLDevelop ? S.GLDevelop() : null; } catch (e) { gpuDevelop = null; }
+    return gpuDevelop;
+  }
   var FRAMES_PER_ROLL = 36;
   var PREFS_KEY = 'spoolo.prefs.v1';
   /* 缩略图直接从冲印完成的原图缩放：720px 让影集格子（约 165 CSS × DPR3）
@@ -33,6 +40,7 @@
     source: 'none',           /* camera | file | none */
     sourceUrl: null,          /* 导入图当前使用的 blob URL，换图时释放 */
     sourceLock: false,        /* 用户已选好导入底片，晚到的镜头请求不再顶掉它 */
+    importHint: false,        /* 刚显示过导入错误提示，晚到的相机失败不要覆盖它 */
     cameraLost: false,        /* 轨道被系统掐断，回到相机时自动重连一次 */
     busy: false,
     rewinding: false,         /* 回卷动画期间不接受新的快门 */
@@ -171,8 +179,8 @@
   function ensureSpectralData() {
     if (S.Spektra && S.SPEKTRA_DATA) return Promise.resolve();
     if (state.spectralLoadPromise) return state.spectralLoadPromise;
-    state.spectralLoadPromise = loadScriptOnce('js/spektra-data.js?v=1.24.3')
-      .then(function () { return loadScriptOnce('js/spektra.js?v=1.24.3'); })
+    state.spectralLoadPromise = loadScriptOnce('js/spektra-data.js?v=1.25.0')
+      .then(function () { return loadScriptOnce('js/spektra.js?v=1.25.0'); })
       .then(function () {
         if (!S.Spektra || !S.SPEKTRA_DATA) throw new Error('spectral-data-missing');
         S.Spektra.setData(S.SPEKTRA_DATA);
@@ -230,6 +238,20 @@
     });
     replaceCardsHtml(el.paperList, html);
   }
+  /* 选纸只改高亮，不再整列表 innerHTML 重建：快速连点时 DOM 开销小得多 */
+  function updatePaperListActive() {
+    if (!el.paperList || !S.Spektra) return;
+    var list = S.Spektra.papers();
+    var activeId = state.spectralPendingPaper || state.spectralPaperId;
+    var idx = -1;
+    for (var i = 0; i < list.length; i++) if (list[i].id === activeId) { idx = i; break; }
+    $$('.film-card', el.paperList).forEach(function (li) {
+      var on = Number(li.dataset.index) === idx;
+      li.classList.toggle('is-active', on);
+      var b = li.querySelector('.film-load');
+      if (b) b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+  }
   function setPaper(index) {
     if (!S.Spektra) return;
     var list = S.Spektra.papers();
@@ -241,7 +263,7 @@
     prefs.spectralPaper = id;
     savePrefs();
     queueSpectralBake(state.spectralPendingFilm || state.spectralFilmId, id);
-    renderPaperList();
+    updatePaperListActive();
   }
   function commitSpectralBake(filmId, paperId) {
     if (!S.Spektra) return;
@@ -389,6 +411,9 @@
   var gl = null, glReady = false;    /* WebGL 预览 */
   var glProg = null, glBuf = null, glVideoTex = null, glSpecTex = null, glU = null;
   var lutKey = '';
+  var videoTexW = 0, videoTexH = 0;   /* 预览视频纹理已分配的尺寸，用于复用存储 */
+  var uploadCanvas = null;            /* 源图超过 GPU 纹理上限时的预缩放画布 */
+  var glMaxTex = 4096;
   var pw = 320, ph = 213;
 
   var GL_VS = [
@@ -420,9 +445,15 @@
     '                               (ty + 0.5 + p.y) / (uSpecRows * uSpecSize))).rgb;',
     '}',
     'vec3 specSample(vec3 c) {',
-    '  vec3 lin = vec3(s2l(c.r), s2l(c.g), s2l(c.b)) * uSpecExp;',
-    '  lin = clamp(lin, 0.0, 1.0);',
-    '  vec3 t = vec3(l2s(lin.r), l2s(lin.g), l2s(lin.b));',
+    '  vec3 t;',
+    '  if (uSpecExp == 1.0) {',
+    '    /* EV=0 时 s2l/l2s 互为反函数，直接省掉每像素 6 次 pow */',
+    '    t = c;',
+    '  } else {',
+    '    vec3 lin = vec3(s2l(c.r), s2l(c.g), s2l(c.b)) * uSpecExp;',
+    '    lin = clamp(lin, 0.0, 1.0);',
+    '    t = vec3(l2s(lin.r), l2s(lin.g), l2s(lin.b));',
+    '  }',
     '  float S = uSpecSize;',
     '  vec2 p = t.rg * (S - 1.0);',
     '  float z = t.b * (S - 1.0);',
@@ -460,6 +491,12 @@
         premultipliedAlpha: false, preserveDrawingBuffer: false, powerPreference: 'low-power'
       });
       if (!g) return false;
+      /* 软件渲染下预览走 Canvas2D 兜底，避免多 WebGL 上下文互相拖垮 */
+      try {
+        var dbg = g.getExtension('WEBGL_debug_renderer_info');
+        var renderer = String(dbg ? g.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : g.getParameter(g.RENDERER));
+        if (/swiftshader|llvmpipe|lavapipe|softpipe|software/i.test(renderer)) return false;
+      } catch (e) { /* 检测失败按硬件处理 */ }
       var vs = compileGlShader(g, g.VERTEX_SHADER, GL_VS);
       var fs = compileGlShader(g, g.FRAGMENT_SHADER, GL_FS);
       if (!vs || !fs) return false;
@@ -515,6 +552,7 @@
       g.uniform1i(glU.video, 0);
       g.uniform1i(glU.spec, 2);
 
+      glMaxTex = g.getParameter(g.MAX_TEXTURE_SIZE) || 4096;
       gl = g;
       glProg = p;
       glReady = true;
@@ -572,7 +610,9 @@
       var dpr = Math.min(window.devicePixelRatio || 1, 3);
       var w = Math.round(r.width * dpr);
       var h = Math.round(w * r.height / r.width);
-      var maxPx = 1400000;
+      /* 桌面指针设备上限更高；移动端 2M 已够 DPR3 竖屏全分辨率 */
+      var finePointer = window.matchMedia ? window.matchMedia('(pointer: fine)').matches : false;
+      var maxPx = finePointer ? 2500000 : 2000000;
       if (w * h > maxPx) {
         var shrink = Math.sqrt(maxPx / (w * h));
         w = Math.round(w * shrink);
@@ -613,9 +653,14 @@
   }
 
   function sourceSize(src) {
+    if (!src) return { w: 0, h: 0 };
+    /* <video> 必须看 videoWidth/Height：流刚接入时它们为 0，
+       不能回退到元素的 width/height 属性（默认 0 或 300），
+       否则会拿空视频帧去 texSubImage2D，触发 GL_INVALID_VALUE。 */
+    if (src.tagName === 'VIDEO') return { w: src.videoWidth || 0, h: src.videoHeight || 0 };
     return {
-      w: src.videoWidth || src.naturalWidth || src.width || 0,
-      h: src.videoHeight || src.naturalHeight || src.height || 0
+      w: src.naturalWidth || src.width || 0,
+      h: src.naturalHeight || src.height || 0
     };
   }
 
@@ -647,6 +692,25 @@
     var spec = activeSpectralLut();
     if (!spec) return;
     var crop = coverRect(size.w, size.h, pw / ph);
+    /* 源图超过 GPU 纹理上限（多为导入的大图）时，先按取景比例缩放到预览尺寸：
+       直接 texImage2D 会静默失败并留下黑屏。普通摄像头源不进入这条路径。 */
+    var useUpload = size.w > glMaxTex || size.h > glMaxTex;
+    var upload = src;
+    var uploadW = size.w, uploadH = size.h;
+    if (useUpload) {
+      if (!uploadCanvas) uploadCanvas = document.createElement('canvas');
+      if (uploadCanvas.width !== pw || uploadCanvas.height !== ph) {
+        uploadCanvas.width = pw;
+        uploadCanvas.height = ph;
+      }
+      var uctx = uploadCanvas.getContext('2d');
+      if (!uctx) return;
+      uctx.imageSmoothingQuality = 'high';
+      uctx.drawImage(src, crop.x, crop.y, crop.w, crop.h, 0, 0, pw, ph);
+      upload = uploadCanvas;
+      uploadW = pw;
+      uploadH = ph;
+    }
     gl.useProgram(glProg);
     /* 光谱 LUT 不把 EV 烘进去（shader 在线性光上缩放），所以 key 不含 EV */
     if (spec.key !== lutKey) {
@@ -656,19 +720,39 @@
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, glVideoTex);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+    /* 尺寸不变时复用纹理存储，避免每帧 texImage2D 重新分配 */
+    if (videoTexW !== uploadW || videoTexH !== uploadH) {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, uploadW, uploadH, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      videoTexW = uploadW;
+      videoTexH = uploadH;
+    }
     try {
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
+      if (videoTexW !== uploadW || videoTexH !== uploadH) {
+        /* 首次 / 尺寸变化时用 texImage2D(源) 一次分配+上传；同尺寸再走 texSubImage2D
+           复用存储。不能先 texImage2D(null) 再 texSubImage2D(video)：部分驱动
+           （尤其软件 WebGL）会对 video 源的分步上传报 GL_INVALID_VALUE。 */
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, upload);
+        videoTexW = uploadW;
+        videoTexH = uploadH;
+      } else {
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, upload);
+      }
     } catch (e) {
       return;
     }
     gl.activeTexture(gl.TEXTURE2);
     gl.bindTexture(gl.TEXTURE_2D, glSpecTex);
 
-    gl.uniform4f(glU.crop,
-      crop.x / size.w,
-      1 - (crop.y + crop.h) / size.h,
-      (crop.x + crop.w) / size.w,
-      1 - crop.y / size.h);
+    if (useUpload) {
+      /* 预缩放画布已经按 crop 裁好，shader 直接取全幅 */
+      gl.uniform4f(glU.crop, 0, 0, 1, 1);
+    } else {
+      gl.uniform4f(glU.crop,
+        crop.x / size.w,
+        1 - (crop.y + crop.h) / size.h,
+        (crop.x + crop.w) / size.w,
+        1 - crop.y / size.h);
+    }
     gl.uniform1f(glU.mirror, state.mirror ? 1 : 0);
     gl.uniform1f(glU.specExp, Math.pow(2, state.ev / 3));
     gl.drawArrays(gl.TRIANGLES, 0, 6);
@@ -676,6 +760,8 @@
 
   function drawPreview2D(src, size) {
     var crop = coverRect(size.w, size.h, pw / ph);
+    /* 先清屏：透明 PNG/GIF 的透明区域不能残留上一张的像素 */
+    ctx.clearRect(0, 0, pw, ph);
     ctx.save();
     if (state.mirror) { ctx.translate(pw, 0); ctx.scale(-1, 1); }
     ctx.drawImage(src, crop.x, crop.y, crop.w, crop.h, 0, 0, pw, ph);
@@ -761,10 +847,13 @@
       failCamera(window.isSecureContext ? '浏览器不支持镜头调用' : '手机只允许 HTTPS 调用镜头');
       return Promise.resolve(false);
     }
-    camStart = navigator.mediaDevices.getUserMedia({
-      audio: false,
-      /* 要 4:3（多数手机 CMOS 的原生比例），竖屏取景框就是它转 90°，几乎不用裁切 */
-      video: { facingMode: { ideal: facing }, width: { ideal: 1920 }, height: { ideal: 1440 } }
+    camStart = Promise.resolve().then(function () {
+      /* 同步抛错（非规范实现/老 WebView）也要进入 catch，不能让未捕获异常逃逸 */
+      return navigator.mediaDevices.getUserMedia({
+        audio: false,
+        /* 要 4:3（多数手机 CMOS 的原生比例），竖屏取景框就是它转 90°，几乎不用裁切 */
+        video: { facingMode: { ideal: facing }, width: { ideal: 1920 }, height: { ideal: 1440 } }
+      });
     }).then(function (stream) {
       /* 等到结果时用户已经导入了底片：这条流不能再顶掉他选好的画面 */
       if (state.sourceLock) {
@@ -775,6 +864,7 @@
       state.facing = facing;
       state.mirror = facing === 'user';
       state.source = 'camera';
+      state.importHint = false;
       state.live = true;
       state.cameraLost = false;
       el.video.srcObject = stream;
@@ -926,11 +1016,14 @@
       if (state.source === 'camera' || state.source === 'file' || state.sourceLock) { detach(); return; }
       if (state.busy) return;
       if (left-- <= 0) { detach(); return; }
+      /* 用户主动点空白重试，导入错误提示让位给相机错误 */
+      state.importHint = false;
       startCamera(state.facing).then(function (ok) { if (ok) detach(); });
     };
     camRetryOff = detach;
     document.addEventListener('pointerdown', onGesture);
-    document.addEventListener('keydown', onGesture);
+    /* 不绑定 keydown：键盘 Tab/回车导航不应意外触发镜头重试或权限弹窗；
+       键盘用户用取景窗上的「重试」按钮。 */
   }
 
   function disarmCameraRetry() {
@@ -956,7 +1049,8 @@
   /* 镜头打不开时：取景窗上写明原因，并给出「重试 / 导入底片」两个出口。
      已经在冲洗导入的底片时不打扰 */
   function failCamera(why) {
-    if (!activeSource()) showNotice(why, 'empty');
+    /* 刚给出导入错误提示时，晚到的相机失败不要把它覆盖掉 */
+    if (!state.importHint && !activeSource()) showNotice(why, 'empty');
   }
 
   /* 解码失败时给出可操作的提示，而不是只说“读不出来” */
@@ -970,14 +1064,22 @@
     if (/tiff?/.test(type) || /\.(tif|tiff)$/.test(name)) {
       return '浏览器不支持 TIFF。请先导出为 JPEG 或 PNG，也可以重试镜头。';
     }
+    if (/avif/.test(type) || /\.avif$/.test(name)) {
+      return '当前浏览器可能不支持 AVIF。请导出为 JPEG 或 PNG 后重试，也可以重试镜头。';
+    }
     if (/(raw|dng|cr2|cr3|nef|arw|raf|orf|rw2)/.test(type) || /\.(raw|dng|cr2|cr3|nef|arw|raf|orf|rw2)$/.test(name)) {
       return '浏览器不支持相机 RAW。请先在相机或修图软件里导出 JPEG，也可以重试镜头。';
     }
     if (/jxl/.test(type) || /\.jxl$/.test(name)) {
       return '当前浏览器不支持 JPEG XL。请导出为 JPEG 或 PNG，也可以重试镜头。';
     }
-    var mb = file && file.size ? (file.size / 1048576).toFixed(1) + ' MB' : '大小未知';
-    return '底片读取失败（' + (type || '未知格式') + ' · ' + mb + '）。请换一张 JPEG 或 PNG；' +
+    var sizeText = '大小未知';
+    if (file && file.size) {
+      sizeText = file.size < 1048576
+        ? Math.max(1, Math.round(file.size / 1024)) + ' KB'
+        : (file.size / 1048576).toFixed(1) + ' MB';
+    }
+    return '底片读取失败（' + (type || '未知格式') + ' · ' + sizeText + '）。请换一张 JPEG 或 PNG；' +
       '如果照片在云端，请先下载到本机，也可以重试镜头。';
   }
 
@@ -996,10 +1098,26 @@
       try { URL.revokeObjectURL(state.sourceUrl); } catch (e) { /* 忽略 */ }
     }
     state.sourceUrl = src.indexOf('blob:') === 0 ? src : null;
+    state.importHint = false;
+    showNotice('正在读取…', 'info');
     el.still.onload = function () {
       /* 用户自己已经切回镜头时，不要用图片顶掉镜头画面 */
       if (state.source === 'camera') return;
+      /* 超高分辨率解码会占用数百 MB 内存；提示缩小后导入并立即释放 */
+      var px = (el.still.naturalWidth || 0) * (el.still.naturalHeight || 0);
+      if (px > 60 * 1000 * 1000) {
+        try { URL.revokeObjectURL(src); } catch (e) { /* 忽略 */ }
+        if (state.sourceUrl === src) state.sourceUrl = null;
+        el.still.removeAttribute('src');
+        state.source = 'none';
+        state.sourceLock = false;
+        state.importHint = true;
+        showNotice('这张图片分辨率过高，请缩小到 6000 万像素以内再导入', 'empty');
+        toast('图片分辨率过高 · 请缩小后再导入');
+        return;
+      }
       state.source = 'file';
+      state.importHint = false;
       state.dirty = true;
       hideNotice();
       layoutPreview();
@@ -1011,6 +1129,7 @@
       }
       state.source = 'none';
       state.sourceLock = false;
+      state.importHint = true;
       showNotice(importHint(file), 'empty');
       toast('这张底片读不出来 · 请换 JPEG 或 PNG');
     };
@@ -1087,7 +1206,7 @@
     prefs.spectralFilm = id;
     savePrefs();
     queueSpectralBake(id, state.spectralPendingPaper || state.spectralPaperId || prefs.spectralPaper);
-    renderFilmList();
+    updateFilmListActive();
 
     if (changed && !(opts && opts.silent)) {
       el.canister.classList.remove('swapping');
@@ -1127,7 +1246,7 @@
         '<span class="fc-head"><span class="fc-code">' + e.code + '</span><span class="fc-badge">' + t('使用中') + '</span></span>' +
         '<span class="fc-name">' + e.name + '</span>' +
         '<span class="fc-en">' + (e.en ? e.en + ' · ' : '') + e.process + ' · ISO ' + e.iso + '</span>' +
-        '<span class="fc-bars">' + meter('颗粒', gm) + meter('光晕', hm) + '</span>' +
+        '<span class="fc-bars" aria-hidden="true">' + meter('颗粒', gm) + meter('光晕', hm) + '</span>' +
         '<span class="fc-note">' + note + '</span>' +
         '</button></li>';
     });
@@ -1135,6 +1254,21 @@
     el.filmList.classList.remove('is-dim');
     $('#filmCount').textContent = list.length;
     el.rollKnob.setAttribute('aria-valuemax', Math.max(1, list.length));
+  }
+
+  /* 转动旋钮时每档只切高亮，避免 20 张卡片反复 innerHTML 重建 */
+  function updateFilmListActive() {
+    if (!el.filmList || !S.Spektra) return;
+    var list = S.Spektra.films();
+    var activeId = state.spectralPendingFilm || state.spectralFilmId;
+    var idx = -1;
+    for (var i = 0; i < list.length; i++) if (list[i].id === activeId) { idx = i; break; }
+    $$('.film-card', el.filmList).forEach(function (li) {
+      var on = Number(li.dataset.index) === idx;
+      li.classList.toggle('is-active', on);
+      var b = li.querySelector('.film-load');
+      if (b) b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
   }
 
   /* ======================================================================
@@ -1525,11 +1659,12 @@
   function develop(canvas, W, H, film, opts) {
     var cc = canvas.getContext('2d');
     var gpuOk = false;
-    if (gpuDevelop) {
-      try { gpuOk = gpuDevelop.render(canvas, W, H, film, opts); } catch (e) { gpuOk = false; }
+    var gpu = getGpuDevelop();
+    if (gpu) {
+      try { gpuOk = gpu.render(canvas, W, H, film, opts); } catch (e) { gpuOk = false; }
     }
     if (gpuOk) {
-      cc.drawImage(gpuDevelop.canvas, 0, 0, W, H);
+      cc.drawImage(gpu.canvas, 0, 0, W, H);
     } else {
       var d = cc.getImageData(0, 0, W, H);
       S.render(d.data, W, H, film, opts);
@@ -1659,8 +1794,16 @@
   function openProcessing(film, work) {
     var bar = el.procBar;
     var steps = $$('.proc-steps li');
-    var dur = 320, t0 = performance.now();
-    var result = null, error = null, settled = false;
+    var dur = 240, t0 = performance.now();
+    var result = null, error = null;
+    /* workPromise 一开始就存在（工作在下一帧启动），避免首帧前拿到 null 的竞态；
+       result/error 先于 finish 注册，收尾时一定已经就绪。 */
+    var workPromise = new Promise(function (resolve, reject) {
+      requestAnimationFrame(function () {
+        Promise.resolve().then(work).then(resolve, reject);
+      });
+    });
+    workPromise.then(function (v) { result = v; }, function (e) { error = e; });
 
     /* 先取消 hidden，再更新文案：读屏的 live region 才能捕获到这次内容变化 */
     el.processing.hidden = false;
@@ -1675,15 +1818,21 @@
     setProcessingInert(true);
     try { el.processing.focus({ preventScroll: true }); } catch (e) { el.processing.focus(); }
 
-    /* 下一帧先让遮罩上屏就立即开始重活，不再额外等待固定 40ms。 */
-    requestAnimationFrame(function () {
-      Promise.resolve()
-        .then(work)
-        .then(function (v) { result = v; settled = true; })
-        .catch(function (e) { error = e; settled = true; });
-    });
-
     return new Promise(function (resolve, reject) {
+      var done = false;
+      function finish() {
+        if (done) return;
+        done = true;
+        steps.forEach(function (s) { s.className = 'done'; });
+        state.procNote = '冲洗完成，正在挂起晾干';
+        el.procNote.textContent = t(state.procNote);
+        setTimeout(function () {
+          el.processing.hidden = true;
+          bar.style.width = '0';
+          setProcessingInert(false);
+          if (error) reject(error); else resolve(result);
+        }, 40);
+      }
       function tick() {
         var progress = Math.min(1, (performance.now() - t0) / dur);
         bar.style.width = (progress * 100) + '%';
@@ -1692,19 +1841,8 @@
           s.className = i < si ? 'done' : i === si ? 'on' : '';
         });
         if (progress < 1) { requestAnimationFrame(tick); return; }
-        var wait = function () {
-          if (!settled) { setTimeout(wait, 60); return; }
-          steps.forEach(function (s) { s.className = 'done'; });
-          state.procNote = '冲洗完成，正在挂起晾干';
-          el.procNote.textContent = t(state.procNote);
-          setTimeout(function () {
-            el.processing.hidden = true;
-            bar.style.width = '0';
-            setProcessingInert(false);
-            if (error) reject(error); else resolve(result);
-          }, 40);
-        };
-        wait();
+        /* 工作完成即收遮罩：Promise 回调取代每 60ms 轮询，动画只作为最短展示时间 */
+        workPromise.then(finish, finish);
       }
       requestAnimationFrame(tick);
     });
@@ -1806,9 +1944,14 @@
 
   function url(blob) {
     if (!blob) return '';
-    var u = URL.createObjectURL(blob);
-    state.urls.push(u);
-    return u;
+    /* 策略/隐私模式可能拦截 createObjectURL；失败时降级为空串，不能抛未捕获异常 */
+    try {
+      var u = URL.createObjectURL(blob);
+      state.urls.push(u);
+      return u;
+    } catch (e) {
+      return '';
+    }
   }
 
   function renderFrames(rows) {
@@ -2170,8 +2313,18 @@
   }
 
   var lbToken = 0;
+  var lbUrl = null;   /* 灯箱原图 URL 独立管理：换图/关闭即释放，不进 state.urls 长期累积 */
   function paintLightbox(row) {
-    el.lbImage.src = url(row.blob);
+    if (lbUrl) {
+      try { URL.revokeObjectURL(lbUrl); } catch (e) { /* 忽略 */ }
+      lbUrl = null;
+    }
+    lbUrl = row && row.blob ? URL.createObjectURL(row.blob) : '';
+    el.lbImage.src = lbUrl;
+    /* 读屏需要图片内容描述：乳剂代号 + 卷号 + 名称 */
+    el.lbImage.alt = row
+      ? row.code + ' #' + pad2(row.frameNo || 1) + (row.name ? ' ' + t(row.name) : '')
+      : '';
     el.lbCode.textContent = row.code;
     var lbEn = row.en ? String(row.en) : '';
     var lbName = String(row.name || '');
@@ -2212,6 +2365,8 @@
       if (!row || !row.blob) { toast('这张底片读不出来，请刷新影集'); return; }
       state.current = row;
       paintLightbox(row);
+      /* 灯箱是原生 modal：先撤掉抽屉的 aria-modal，避免两个 modal 叠加 */
+      if (isMobile() && el.lab.classList.contains('open')) setLabDialog(false);
       el.lightbox.showModal();
       /* 原生 dialog 会聚焦第一个可操作项并把它滚进视口；这里统一回到顶部，
          让小屏 / 横屏打开时先看到照片，而不是直接落在保存按钮上 */
@@ -2253,20 +2408,22 @@
         return;
       }
       /* 不支持文件分享的 Safari：直接打开原图，让用户长按保存 */
-      window.open(url(row.blob), '_blank');
+      var openUrl = URL.createObjectURL(row.blob);
+      window.open(openUrl, '_blank');
+      setTimeout(function () { URL.revokeObjectURL(openUrl); }, 60000);
       toast('长按图片可保存到相册');
       return;
     }
 
-    var href = url(row.blob);
+    var href = URL.createObjectURL(row.blob);
     var a = document.createElement('a');
     a.href = href;
     a.download = name;
     a.rel = 'noopener';
     document.body.appendChild(a);
     a.click();
-    /* 不要立刻移除，避免个别浏览器把下载中断 */
-    setTimeout(function () { a.remove(); }, 1500);
+    /* 不要立刻移除，避免个别浏览器把下载中断；下载结束后再释放 URL */
+    setTimeout(function () { a.remove(); URL.revokeObjectURL(href); }, 60000);
     toast('已保存到本地：' + row.code + ' #' + pad2(row.frameNo));
   }
 
@@ -2306,6 +2463,8 @@
 
   /* ---------- 导入 ---------- */
   function pickFile() {
+    /* 打开文件选择器前暂停自动镜头重试，避免和权限弹窗并发 */
+    disarmCameraRetry();
     el.fileInput.value = '';
     el.fileInput.click();
   }
@@ -2322,6 +2481,11 @@
     }
     if (!file.size) {
       toast('这张图片是空文件，或还没有从云端下载');
+      return;
+    }
+    /* 超大文件直接解码会占用数百 MB～1GB 内存，移动端低内存设备可能崩溃 */
+    if (file.size > 40 * 1024 * 1024) {
+      toast('这张图片过大，请缩小到 40MB 以内再导入');
       return;
     }
     /* 优先 blob URL：大图少一次 base64 编解码，也不占几十 MB 的字符串 */
@@ -2386,8 +2550,17 @@
     }
   }
 
+  /* 桌面侧栏只是切 tab，不是弹出对话框；aria-haspopup 按断点动态设置 */
+  function updateOpenFilmsPopup() {
+    var b = $('#openFilms');
+    if (!b) return;
+    if (isMobile()) b.setAttribute('aria-haspopup', 'dialog');
+    else b.removeAttribute('aria-haspopup');
+  }
+
   /* 断点切回桌面时收起移动端抽屉，恢复页面滚动（否则 overflow:hidden 会一直留着） */
   function syncViewportMode() {
+    updateOpenFilmsPopup();
     if (isMobile()) return;
     if (el.lab.classList.contains('open')) {
       closeLab();
@@ -2397,6 +2570,7 @@
   }
 
   function openLab(tab) {
+    updateOpenFilmsPopup();
     if (tab) setTab(tab);
     if (!isMobile()) return;
     var wasOpen = el.lab.classList.contains('open');
@@ -2612,7 +2786,7 @@
   function syncEvWheel() {
     /* 每 1/3 档让滚轮纹理移动 3px；负号让向上拨动时纹理向上走 */
     el.evDrum.style.setProperty('--ev-spin', (-state.ev * 3).toFixed(0));
-    el.evWheel.setAttribute('aria-valuenow', (state.ev / 3).toFixed(2));
+    el.evWheel.setAttribute('aria-valuenow', (state.ev / 3).toFixed(1));
     el.evWheel.setAttribute('aria-valuetext', fmtEv(state.ev / 3) + ' EV');
   }
 
@@ -2861,11 +3035,24 @@
     el.fileInput.addEventListener('change', function () {
       if (el.fileInput.files && el.fileInput.files[0]) onFile(el.fileInput.files[0]);
     });
+    /* 桌面拖拽导入：阻止浏览器直接打开文件，走同一套导入流程 */
+    document.addEventListener('dragover', function (e) {
+      e.preventDefault();
+    });
+    document.addEventListener('drop', function (e) {
+      e.preventDefault();
+      var file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (file) onFile(file);
+    });
     $('#vfRetry').addEventListener('click', function () {
+      state.importHint = false;
       state.sourceLock = false;
       startCamera(state.facing);
     });
-    $('#vfImport').addEventListener('click', pickFile);
+    $('#vfImport').addEventListener('click', function () {
+      state.importHint = false;
+      pickFile();
+    });
 
     /* 灯箱 */
     el.lightbox.addEventListener('click', function (e) {
@@ -2884,6 +3071,12 @@
     /* Toast 在灯箱打开时被搬进 dialog（原生 dialog 在 top layer，会盖住普通 z-index）；
        关闭后搬回 body，避免它跟着隐藏的 dialog 一起消失 */
     el.lightbox.addEventListener('close', function () {
+      if (lbUrl) {
+        try { URL.revokeObjectURL(lbUrl); } catch (e) { /* 忽略 */ }
+        lbUrl = null;
+      }
+      /* 灯箱关闭后恢复抽屉的 modal 语义（抽屉可能仍开着） */
+      if (isMobile() && el.lab.classList.contains('open')) setLabDialog(true);
       if (el.toast.parentNode === el.lightbox) document.body.appendChild(el.toast);
       /* 分享面板 / 原生 dialog 关闭后，取景视频也可能被 iOS 挂起 */
       wakePreview();
@@ -2906,6 +3099,8 @@
     document.addEventListener('keydown', function (e) {
       if (e.key !== 'Tab') return;
       if (!isMobile() || !el.lab.classList.contains('open')) return;
+      /* 灯箱是原生 modal dialog，Tab 交给它，不能被抽屉焦点陷阱劫持 */
+      if (el.lightbox.open) return;
       var nodes = labFocusables();
       if (!nodes.length) return;
       var first = nodes[0], last = nodes[nodes.length - 1], a = document.activeElement;
@@ -2932,17 +3127,19 @@
         if (e.key === 'Escape') { e.preventDefault(); closeLab(); }
         return;
       }
-      if (e.key === ' ' || e.key === 'Enter') {
+      /* 单字符快捷键忽略大小写：Caps Lock 或 Shift+G/F/T/D/M 也应生效 */
+      var k = e.key && e.key.length === 1 ? e.key.toLowerCase() : e.key;
+      if (k === ' ' || k === 'Enter') {
         if (e.target === document.body || e.target === el.shutter) {
           e.preventDefault();
           shoot();
         }
-      } else if (e.key === 'g') { $('.fn[data-act="grid"]').click(); }
-      else if (e.key === 'f') { $('.fn[data-act="flip"]').click(); }
-      else if (e.key === 't') { $('.fn[data-act="timer"]').click(); }
-      else if (e.key === 'd') { $('.fn[data-act="date"]').click(); }
-      else if (e.key === 'm') { $('.fn[data-act="sound"]').click(); }
-      else if (e.key === 'Escape') { closeLab(); }
+      } else if (k === 'g') { $('.fn[data-act="grid"]').click(); }
+      else if (k === 'f') { $('.fn[data-act="flip"]').click(); }
+      else if (k === 't') { $('.fn[data-act="timer"]').click(); }
+      else if (k === 'd') { $('.fn[data-act="date"]').click(); }
+      else if (k === 'm') { $('.fn[data-act="sound"]').click(); }
+      else if (k === 'Escape') { closeLab(); }
     });
 
     /* 尺寸变化 */
@@ -3013,6 +3210,7 @@
      ====================================================================== */
   function init() {
     I18N.setLanguage(prefs.lang);
+    updateOpenFilmsPopup();
     renderFilmList();
     renderPaperList();
     el.frameBox.classList.toggle('show-grid', prefs.grid);
@@ -3046,7 +3244,18 @@
     if (document.fonts && document.fonts.ready) {
       document.fonts.ready.then(layoutPreview).catch(function () {});
     }
+    /* 滚动条出现/抽屉/侧栏等布局变化不一定触发 resize；监听取景框自身，
+       避免预览画布尺寸停留在旧布局上导致拉伸/发虚 */
+    if (window.ResizeObserver) {
+      new ResizeObserver(function () { layoutPreview(); }).observe(el.frameBox);
+    }
     requestAnimationFrame(loop);
+    /* 空闲时预热成片管线：首屏已少创建一次 WebGL 上下文，首次拍照不必现场编译 5 个 shader */
+    if (window.requestIdleCallback) {
+      window.requestIdleCallback(function () { getGpuDevelop(); }, { timeout: 2500 });
+    } else {
+      setTimeout(function () { getGpuDevelop(); }, 1500);
+    }
 
     startCamera('environment').then(function (ok) {
       if (ok) return;

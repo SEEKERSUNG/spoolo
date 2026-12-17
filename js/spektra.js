@@ -32,6 +32,13 @@
   var shared = null;
   var exp10Tab = null;
   var cdfTab = null;
+  var s2lTab = null;        /* 8-bit sRGB → 线性：CPU 采样查表，替代逐像素 Math.pow */
+  var l2sTab = null;        /* 线性 → sRGB：CPU 采样查表 */
+  var specDens = new Float32Array(81);   /* printExposure / scanDensity 共用的光谱密度 */
+  var rawXyz = [0, 0, 0];               /* filmRaw 的临时 XYZ */
+  var devD0 = [0, 0, 0];                /* developFilm 的临时密度 */
+  var devSilver = [0, 0, 0];
+  var okLab = [0, 0, 0];                /* OkLch 压缩的临时数组 */
   var filmById = Object.create(null);
   var paperById = Object.create(null);
 
@@ -90,6 +97,12 @@
       var z = CDF_X0 + (CDF_X1 - CDF_X0) * j / CDF_N;
       cdfTab[j] = 0.5 * (1 + erf(z / Math.SQRT2));
     }
+    /* CPU 采样用的 sRGB ↔ 线性查表：输入 8-bit 直接索引；线性→sRGB 用 8192 段
+       线性表（低段在采样函数里走精确公式，避免 12.92 倍斜率放大量化误差） */
+    s2lTab = new Float32Array(256);
+    for (var k = 0; k < 256; k++) s2lTab[k] = srgbToLinear(k / 255);
+    l2sTab = new Float32Array(8193);
+    for (var m = 0; m <= 8192; m++) l2sTab[m] = linearToSrgb(m / 8192);
   }
 
   /* 10^-x；光谱密度超过 8 时透射光视为 0（与参考实现的 NaN→0 一致） */
@@ -179,6 +192,9 @@
     d.films.forEach(function (f) {
       f.tc = decodeU16(f.tc);
       f.tcMax = new Float32Array(f.tcMax);
+      /* 归一化系数预算一次，烘焙循环里不再反复除 65535 */
+      f.tcScale = new Float32Array(3);
+      for (var cs = 0; cs < 3; cs++) f.tcScale[cs] = f.tcMax[cs] / 65535;
       f.dc = decodeF32(f.dc);
       f.cd = decodeF32(f.cd);
       f.bd = decodeF32(f.bd);
@@ -219,7 +235,7 @@
   /* linear sRGB → 参考光源下的 XYZ → xy → 方形坐标 → raw（× b）          */
 
   function filmRaw(f, lin, out) {
-    var xyz = [0, 0, 0];
+    var xyz = rawXyz;
     applyMat3(f.mIn, lin[0], lin[1], lin[2], xyz);
     var b = xyz[0] + xyz[1] + xyz[2];
     var inv = b > 1e-12 ? 1 / b : 0;
@@ -239,7 +255,7 @@
     var i00 = (x0 * S + y0) * 3, i10 = i00 + S * 3;
     var i01 = i00 + 3, i11 = i10 + 3;
     for (var c = 0; c < 3; c++) {
-      var sc = f.tcMax[c] / 65535;
+      var sc = f.tcScale ? f.tcScale[c] : f.tcMax[c] / 65535;
       var a = (f.tc[i00 + c] + (f.tc[i10 + c] - f.tc[i00 + c]) * fx) * sc;
       var bb = (f.tc[i01 + c] + (f.tc[i11 + c] - f.tc[i01 + c]) * fx) * sc;
       var v = a + (bb - a) * fy;
@@ -287,11 +303,11 @@
   function developFilm(f, logRaw, out) {
     var M = f.coupler;
     var positive = f.positive;
-    var d0 = [0, 0, 0];
+    var d0 = devD0;
     interp3c(logRaw[0], logRaw[1], logRaw[2], shared.logExposure, f.dcN, 256, d0);
 
     /* 实际像素：按当前密度释放抑制剂，再查反推后的曲线 */
-    var silverPx = [0, 0, 0];
+    var silverPx = devSilver;
     for (var c = 0; c < 3; c++) silverPx[c] = positive ? (f.dcMax[c] - f.dcMin[c]) - d0[c] : d0[c];
     var corr0 = silverPx[0] * M[0] + silverPx[1] * M[3] + silverPx[2] * M[6];
     var corr1 = silverPx[0] * M[1] + silverPx[1] * M[4] + silverPx[2] * M[7];
@@ -344,7 +360,7 @@
   }
 
   function printExposure(f, p, filmDensity, illu, expFactor, out) {
-    var dens = new Float32Array(81);
+    var dens = specDens;
     spectralDensity(f.cd, f.bd, filmDensity, dens);
     integrateLight(dens, illu, p.sens, out);
     out[0] *= expFactor; out[1] *= expFactor; out[2] *= expFactor;
@@ -367,7 +383,7 @@
   }
 
   function scanDensity(p, printDensity, out) {
-    var dens = new Float32Array(81);
+    var dens = specDens;
     spectralDensity(p.cd, p.bd, printDensity, dens);
     var view = p.view || p.viewKey || 'D50';
     var illu = shared.illu[view];
@@ -380,9 +396,13 @@
       ny += light * cmf[i * 3 + 1];
       nz += light * cmf[i * 3 + 2];
     }
-    /* norm = Σ illuminant * CMF_y */
-    var norm = 0;
-    for (i = 0; i < 81; i++) norm += illu[i] * cmf[i * 3 + 1];
+    /* norm = Σ illuminant * CMF_y：只依赖观察光源，按 paper / scanP 对象缓存 */
+    var norm = p.scanNorm;
+    if (norm == null) {
+      norm = 0;
+      for (i = 0; i < 81; i++) norm += illu[i] * cmf[i * 3 + 1];
+      p.scanNorm = norm;
+    }
     nx /= norm; ny /= norm; nz /= norm;
     applyMat3(p.mOut, nx, ny, nz, out);
     return out;
@@ -445,7 +465,7 @@
 
   /* 原地压缩线性 sRGB：先压 J/L，再按 C_max(L,h) 压色度 */
   function compressRgbOkLch(rgb) {
-    var lab = [0, 0, 0];
+    var lab = okLab;
     oklabFromLinear(rgb[0], rgb[1], rgb[2], lab);
     var L = reinhardKnee(lab[0], 0.7, 1.0, 2.2);
     var a = lab[1], b = lab[2];
@@ -525,6 +545,10 @@
     var xyz = [0, 0, 0], rgbLin = [0, 0, 0];
     var idx = 0, scanY = 0, scanGain = 1;
 
+    /* 每个 r 只与 33 个档位有关：预计算 sRGB → 线性，省掉内层每格点一次 Math.pow */
+    var linR = new Float32Array(size);
+    for (var ri0 = 0; ri0 < size; ri0++) linR[ri0] = srgbToLinear(ri0 / (size - 1));
+
     for (var bi = 0; bi < size; bi++) {
       var bv = bi / (size - 1);
       var bl = srgbToLinear(bv);
@@ -532,7 +556,7 @@
         var gv = gi / (size - 1);
         var gl = srgbToLinear(gv);
         for (var ri = 0; ri < size; ri++) {
-          lin[0] = srgbToLinear(ri / (size - 1));
+          lin[0] = linR[ri];
           lin[1] = gl;
           lin[2] = bl;
           filmRaw(f, lin, raw);
@@ -620,18 +644,39 @@
     return out;
   }
 
+  /* 线性 → sRGB 的查表版：低段走精确公式，避免 12.92 斜率放大量化误差。
+     用于 CPU 兜底逐像素采样；GPU 仍用 shader 里的精确 pow。 */
+  function l2sFast(v) {
+    if (v <= 0) return 0;
+    if (v >= 1) return 1;
+    if (v < 0.0031308) return v * 12.92;
+    var p = v * 8192;
+    var i = p | 0;
+    return l2sTab[i] + (l2sTab[i + 1] - l2sTab[i]) * (p - i);
+  }
+
   /* 8-bit 显示 sRGB 输入 → 曝光补偿 → 3D LUT → 8-bit 显示 sRGB 输出。
-     LUT 本身按显示 sRGB 烘焙；EV 在线性光上缩放，等价于上游在胶片 raw 上乘 2^EV。 */
+     LUT 本身按显示 sRGB 烘焙；EV 在线性光上缩放，等价于上游在胶片 raw 上乘 2^EV。
+     输入是 8-bit，用 256 项 s2l 表 + 8192 项 l2s 表替代每像素 6 次 Math.pow。 */
   function sampleSrgb(lut, r8, g8, b8, ev, out) {
     var e = ev ? Math.pow(2, ev) : 1;
-    var lr = srgbToLinear(clamp01(r8 / 255)) * e;
-    var lg = srgbToLinear(clamp01(g8 / 255)) * e;
-    var lb = srgbToLinear(clamp01(b8 / 255)) * e;
+    if (e === 1) {
+      /* EV=0：s2l/l2s 互为反函数，直接按显示 sRGB 查表；
+         与 GPU 的 uSpecExp==1 快速路径一致，且零 pow。 */
+      sampleLut(lut,
+        clamp01(r8 / 255), clamp01(g8 / 255), clamp01(b8 / 255), out);
+      out[0] *= 255; out[1] *= 255; out[2] *= 255;
+      return out;
+    }
+    if (!s2lTab) buildTables();
+    var ri = r8 < 0 ? 0 : r8 > 255 ? 255 : r8 | 0;
+    var gi = g8 < 0 ? 0 : g8 > 255 ? 255 : g8 | 0;
+    var bi = b8 < 0 ? 0 : b8 > 255 ? 255 : b8 | 0;
+    var lr = s2lTab[ri] * e;
+    var lg = s2lTab[gi] * e;
+    var lb = s2lTab[bi] * e;
     /* 3D LUT 只覆盖显示白点以内的输入；更高光直接钳到 1，避免采样越界 */
-    sampleLut(lut,
-      linearToSrgb(lr > 1 ? 1 : lr),
-      linearToSrgb(lg > 1 ? 1 : lg),
-      linearToSrgb(lb > 1 ? 1 : lb), out);
+    sampleLut(lut, l2sFast(lr), l2sFast(lg), l2sFast(lb), out);
     out[0] *= 255; out[1] *= 255; out[2] *= 255;
     return out;
   }

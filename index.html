@@ -11,8 +11,8 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Oswald:wght@300;400;500;600&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 <noscript><link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Oswald:wght@300;400;500;600&display=swap" rel="stylesheet"></noscript>
-<link rel="stylesheet" href="css/base.css?v=1.24.3">
-<link rel="stylesheet" href="css/ui.css?v=1.24.3">
+<link rel="stylesheet" href="css/base.css?v=1.25.0">
+<link rel="stylesheet" href="css/ui.css?v=1.25.0">
 </head>
 <body>
 <div class="room" aria-hidden="true"></div>
@@ -27,7 +27,7 @@
 
       <!-- 顶盖 -->
       <div class="plate">
-        <button class="rewind" id="rewind" type="button" data-i18n-aria-label="回卷换新卷" aria-label="回卷换新卷">
+        <button class="rewind" id="rewind" type="button" data-i18n-aria-label="回卷换新卷 REWIND" aria-label="回卷换新卷 REWIND">
           <span class="rewind-cap" aria-hidden="true"><i></i></span>
           <span class="engrave">REWIND</span>
         </button>
@@ -38,7 +38,7 @@
           <span class="maker-name">SPOOLO</span>
           <span class="maker-sub">135 FORMAT · MODEL 35S</span>
           <span class="maker-meta">
-            <span>v1.24.3</span><span class="maker-format"> · <span data-i18n="135 胶片相机">135 胶片相机</span></span><span> · </span><a href="https://github.com/SEEKERSUNG/spoolo" target="_blank" rel="noopener">GitHub</a>
+            <span>v1.25.0</span><span class="maker-format"> · <span data-i18n="135 胶片相机">135 胶片相机</span></span><span> · </span><a href="https://github.com/SEEKERSUNG/spoolo" target="_blank" rel="noopener">GitHub</a>
           </span>
         </div>
 
@@ -56,7 +56,7 @@
             <div class="perf left" aria-hidden="true"><span class="edge-code">SPOOLO 135 · 400 · 01</span></div>
 
             <div class="frame" id="frameBox">
-              <video id="cam" playsinline muted autoplay></video>
+              <video id="cam" playsinline muted autoplay aria-hidden="true"></video>
               <canvas id="preview" aria-hidden="true"></canvas>
               <img id="still" alt="" aria-hidden="true" hidden>
 
@@ -80,7 +80,7 @@
                 <p class="ro right"><b id="roLeft">36</b> <span data-i18n="张剩余">张剩余</span></p>
               </div>
 
-              <p class="vf-notice" id="vfNotice" hidden>
+              <p class="vf-notice" id="vfNotice" hidden role="status" aria-live="polite">
                 <span class="vf-notice-icon" aria-hidden="true">
                   <svg viewBox="0 0 24 24"><path d="M3 8.5A2.5 2.5 0 0 1 5.5 6h1.7l1.3-2h7l1.3 2h1.7A2.5 2.5 0 0 1 21 8.5v8A2.5 2.5 0 0 1 18.5 19h-13A2.5 2.5 0 0 1 3 16.5z"/><circle cx="12" cy="12.5" r="3.5"/><path d="M4 4l16 16"/></svg>
                 </span>
@@ -102,8 +102,8 @@
         <!-- 胶片仓 -->
         <div class="chamber">
           <div class="roll-knob" id="rollKnob" role="slider" tabindex="0"
-               data-i18n-aria-label="选择胶卷" data-i18n-aria-valuetext="正在载入光谱胶卷"
-               aria-label="选择胶卷" aria-valuemin="1" aria-valuemax="20" aria-valuenow="1"
+               data-i18n-aria-label="选择胶卷 FILM" data-i18n-aria-valuetext="正在载入光谱胶卷"
+               aria-label="选择胶卷 FILM" aria-valuemin="1" aria-valuemax="20" aria-valuenow="1"
                aria-valuetext="正在载入光谱胶卷">
             <span class="roll-cap" aria-hidden="true"><i></i></span>
             <span class="engrave">FILM</span>
@@ -126,7 +126,7 @@
         </div>
 
         <!-- 控制台 -->
-        <div class="deck" id="deck">
+        <div class="deck" id="deck" tabindex="-1">
           <div class="fn-row" id="fnRow">
             <div class="rail rail-left">
               <button class="fn" type="button" data-act="flip" aria-pressed="false">
@@ -166,7 +166,7 @@
                 <svg class="fn-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="7" cy="8" r="1.2"/><circle cx="14" cy="6" r="1"/><circle cx="18" cy="11" r="1.3"/><circle cx="10" cy="14" r="1.4"/><circle cx="16" cy="17" r="1"/><circle cx="6" cy="18" r="1.1"/><circle cx="12" cy="10" r="0.9"/><circle cx="20" cy="19" r="0.9"/></svg>
                 <span class="fn-label"><span data-i18n="颗粒">颗粒</span></span>
               </button>
-              <button class="fn" type="button" data-act="import" aria-pressed="false">
+              <button class="fn" type="button" data-act="import">
                 <span class="led" aria-hidden="true"></span>
                 <svg class="fn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v9M8.5 9.5 12 13l3.5-3.5"/><path d="M5 15v3.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V15"/></svg>
                 <span class="fn-label"><span data-i18n="导入">导入</span></span>
@@ -272,7 +272,7 @@
     </div>
 
     <p class="lab-foot">
-      <b>SPOOLO</b> v1.24.3<span>·</span><em data-i18n="135 胶片相机">135 胶片相机</em><span>·</span>
+      <b>SPOOLO</b> v1.25.0<span>·</span><em data-i18n="135 胶片相机">135 胶片相机</em><span>·</span>
       <a href="https://github.com/SEEKERSUNG/spoolo" target="_blank" rel="noopener">GitHub</a>
     </p>
   </aside>
@@ -322,13 +322,13 @@
   <button type="button" id="toastUndo" data-i18n="撤销" hidden>撤销</button>
 </div>
 
-<input type="file" id="fileInput" class="file-input" accept="image/jpeg,image/png,image/webp,image/gif,image/avif" tabindex="-1" data-i18n-aria-label="导入底片" aria-label="导入底片">
+<input type="file" id="fileInput" class="file-input" accept="image/jpeg,image/png,image/webp,image/gif,image/avif,image/heic,image/heif,image/tiff,.heic,.heif,.tif,.tiff,.dng,.cr2,.cr3,.nef,.arw,.raf,.orf,.rw2,.jxl" tabindex="-1" data-i18n-aria-label="导入底片" aria-label="导入底片">
 
-<script src="js/i18n.js?v=1.24.3"></script>
-<script src="js/films.js?v=1.24.3"></script>
-<script src="js/store.js?v=1.24.3"></script>
-<script src="js/gpu-develop.js?v=1.24.3"></script>
-<script src="js/zip.js?v=1.24.3"></script>
-<script src="js/app.js?v=1.24.3"></script>
+<script src="js/i18n.js?v=1.25.0"></script>
+<script src="js/films.js?v=1.25.0"></script>
+<script src="js/store.js?v=1.25.0"></script>
+<script src="js/gpu-develop.js?v=1.25.0"></script>
+<script src="js/zip.js?v=1.25.0"></script>
+<script src="js/app.js?v=1.25.0"></script>
 </body>
 </html>

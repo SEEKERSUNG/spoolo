@@ -9,7 +9,6 @@
   var DB = 'spoolo', VER = 1, STORE = 'frames';
   var dbp = null, memory = [], cache = [];
   var memOnly = typeof indexedDB === 'undefined';
-  var readUsedFallback = false;
 
   /* IndexedDB 存在但 open 失败（隐私模式、策略、配额等）时也要切到内存兜底，
      并通知应用层给一次启动提示；否则刷新后照片会静默消失。 */
@@ -76,9 +75,10 @@
     return out;
   }
 
-  /* 逐条游标读取：列表不再一次把每张原图都读进来 */
+  /* 逐条游标读取：列表不再一次把每张原图都读进来。
+     是否走了备用读取随结果一起返回，避免并发 all() 时全局标志互相覆盖。 */
   function readAll() {
-    readUsedFallback = false;
+    var usedFallback = false;
     return openDB().then(function (db) {
       return new Promise(function (resolve, reject) {
         var rows = [];
@@ -100,9 +100,11 @@
     }).catch(function (err) {
       /* 游标/事务读失败时退到 getAll；能恢复就先恢复，同时让应用层提示一次异常 */
       return readAllFallback().then(function (rows) {
-        readUsedFallback = true;
+        usedFallback = true;
         return rows;
       }).catch(function () { throw err; });
+    }).then(function (rows) {
+      return { rows: rows, usedFallback: usedFallback };
     });
   }
 
@@ -172,10 +174,10 @@
         Store.lastListFailed = false;
         return Promise.resolve(mergeRows([]));
       }
-      return readAll().then(function (rows) {
-        cache = rows;
-        Store.lastListFailed = readUsedFallback;
-        return mergeRows(rows);
+      return readAll().then(function (res) {
+        cache = res.rows;
+        Store.lastListFailed = res.usedFallback;
+        return mergeRows(res.rows);
       }).catch(function () {
         /* 读失败时用上次成功的快照兜底，不把库里的照片切没，
            并让应用层知道这次列表不可信 */
