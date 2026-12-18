@@ -253,8 +253,8 @@
   function ensureSpectralData() {
     if (S.Spektra && S.SPEKTRA_DATA) return Promise.resolve();
     if (state.spectralLoadPromise) return state.spectralLoadPromise;
-    state.spectralLoadPromise = loadScriptOnce('js/spektra-data.js?v=1.29.2')
-      .then(function () { return loadScriptOnce('js/spektra.js?v=1.29.2'); })
+    state.spectralLoadPromise = loadScriptOnce('js/spektra-data.js?v=1.29.3')
+      .then(function () { return loadScriptOnce('js/spektra.js?v=1.29.3'); })
       .then(function () {
         if (!S.Spektra || !S.SPEKTRA_DATA) throw new Error('spectral-data-missing');
         /* setData() 会原地解码并替换 base64 字符串；先把未解码的快照交给
@@ -278,7 +278,7 @@
     var payload = data || S.SPEKTRA_DATA;
     if (typeof Worker !== 'function' || !payload) return null;
     try {
-      var w = new Worker('js/spektra-worker.js?v=1.29.2');
+      var w = new Worker('js/spektra-worker.js?v=1.29.3');
       spectralWorker = w;
       spectralWorkerReady = new Promise(function (resolve) {
         w.onmessage = function (e) {
@@ -3452,6 +3452,8 @@
     /* Toast 在灯箱打开时被搬进 dialog（原生 dialog 在 top layer，会盖住普通 z-index）；
        关闭后搬回 body，避免它跟着隐藏的 dialog 一起消失 */
     el.lightbox.addEventListener('close', function () {
+      lbToken++;
+      state.current = null;
       if (lbUrl) {
         try { URL.revokeObjectURL(lbUrl); } catch (e) { /* 忽略 */ }
         lbUrl = null;

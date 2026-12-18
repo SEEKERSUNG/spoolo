@@ -2,7 +2,7 @@
 
 # SPOOLO · A Film Camera in Your Browser
 
-> **Version v1.29.2**
+> **Version v1.29.3**
 > Try it online: <https://seekersung.github.io/spoolo/>
 > Source repository: <https://github.com/SEEKERSUNG/spoolo>
 > Technical documentation: [TECHNICAL.md](TECHNICAL.md)
