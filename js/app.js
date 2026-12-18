@@ -204,8 +204,14 @@
   function activeSpectralLut() {
     return state.spectralLut || null;
   }
+  function spectralSwitchPending() {
+    return (state.spectralPendingFilm && state.spectralFilmId &&
+        state.spectralPendingFilm !== state.spectralFilmId) ||
+      (state.spectralPendingPaper && state.spectralPaperId &&
+        state.spectralPendingPaper !== state.spectralPaperId);
+  }
   function activeSpectral() {
-    return !!(state.spectralLut && state.spectralFilmObj);
+    return !!(state.spectralLut && state.spectralFilmObj && !spectralSwitchPending());
   }
   function spectralFilmIndex(id) {
     if (!S.Spektra) return 0;
@@ -247,8 +253,8 @@
   function ensureSpectralData() {
     if (S.Spektra && S.SPEKTRA_DATA) return Promise.resolve();
     if (state.spectralLoadPromise) return state.spectralLoadPromise;
-    state.spectralLoadPromise = loadScriptOnce('js/spektra-data.js?v=1.29.0')
-      .then(function () { return loadScriptOnce('js/spektra.js?v=1.29.0'); })
+    state.spectralLoadPromise = loadScriptOnce('js/spektra-data.js?v=1.29.2')
+      .then(function () { return loadScriptOnce('js/spektra.js?v=1.29.2'); })
       .then(function () {
         if (!S.Spektra || !S.SPEKTRA_DATA) throw new Error('spectral-data-missing');
         /* setData() 会原地解码并替换 base64 字符串；先把未解码的快照交给
@@ -272,7 +278,7 @@
     var payload = data || S.SPEKTRA_DATA;
     if (typeof Worker !== 'function' || !payload) return null;
     try {
-      var w = new Worker('js/spektra-worker.js?v=1.29.0');
+      var w = new Worker('js/spektra-worker.js?v=1.29.2');
       spectralWorker = w;
       spectralWorkerReady = new Promise(function (resolve) {
         w.onmessage = function (e) {
@@ -1658,6 +1664,12 @@
       toast('还没有画面：先允许镜头，或导入一张底片');
       return;
     }
+    if (!activeSpectral()) {
+      releaseCaptureLock(release);
+      state.busy = false;
+      toast('光谱数据还在载入，请稍等');
+      return;
+    }
 
     /* 快门按下的一刻就把这一格定下来：之后的冲印动画、换卷、日期开关
        都不能再改写它的卷号 / 张号 / 乳剂 / EV / 日期打印 */
@@ -1780,9 +1792,11 @@
         if (frame.persisted === false) toast('存储不可用 · 这张只在本次会话');
         if (hint) toast('后摄无法用屏幕补光 · 夜拍请靠近光源或用前摄');
         if (!state.shots.some(function (r) { return r.id === frame.id; })) state.shots.unshift(frame);
-        var badge = $('#albumBadge');
-        if (badge) badge.textContent = String(state.shots.length);
+        paintAlbum(state.shots);
         refreshAlbum();
+        /* 软件 WebGL 下预览可能因上一张冲印降过像素预算；成片完成后恢复到
+           当前画质的起始预算，避免拍完后取景持续变软。 */
+        applyQuality();
       }).catch(function () {
         state.busy = false;
         toast('冲印失败，请再试一次');

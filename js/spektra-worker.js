@@ -11,7 +11,7 @@
   /* spektra.js / films.js 的 IIFE 依赖 window；Worker 里先把 window 指向 self。
      个别引擎不允许写 window，下面的脚本 IIFE 也支持回退到 self。 */
   try { self.window = self; } catch (e) { /* 忽略 */ }
-  importScripts('spektra.js?v=1.29.0', 'films.js?v=1.29.0');
+  importScripts('spektra.js?v=1.29.2', 'films.js?v=1.29.2');
 
   var S = self.SPOOLO;
 

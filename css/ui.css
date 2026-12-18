@@ -1018,6 +1018,10 @@
 }
 .processing[hidden] { display: none; }
 .processing:focus { outline: none; }
+.processing:focus .proc-card {
+  outline: 2px solid var(--focus);
+  outline-offset: 4px;
+}
 .proc-card {
   width: min(360px, 100%);
   padding: 22px 20px;

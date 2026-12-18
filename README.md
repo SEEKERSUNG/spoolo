@@ -2,7 +2,7 @@
 
 # SPOOLO · 一台网页里的胶片相机
 
-> **版本 v1.29.0**
+> **版本 v1.29.2**
 > 在线体验：<https://seekersung.github.io/spoolo/>
 > 源码仓库：<https://github.com/SEEKERSUNG/spoolo>
 > 技术文档：[TECHNICAL.md](TECHNICAL.md)
