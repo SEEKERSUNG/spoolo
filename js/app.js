@@ -33,8 +33,27 @@
      与灯箱（约 282 CSS × DPR3）的缩小倍率接近，颗粒图案同源、观感一致 */
   var THUMB_W = 720;
   /* CPU 兜底（软件 WebGL / WebGL 丢失）优先保证成片速度：GPU 路径仍按源分辨率
-     最高 1920；CPU 路径把长边压到 1280，避免低端机上“最后一步”等太久。 */
-  var CPU_MAX_LONG_EDGE = 1280;
+     输出；CPU 路径按画质模式限制长边，避免低端机上“最后一步”等太久。 */
+  var QUALITY_PREVIEW = {
+    high: { min: 600000, max: 1000000, start: 1000000 },
+    medium: { min: 360000, max: 600000, start: 600000 },
+    low: { min: 120000, max: 300000, start: 180000 }
+  };
+  function qualityPreviewRange() {
+    return QUALITY_PREVIEW[prefs.quality] || QUALITY_PREVIEW.medium;
+  }
+  function qualityGpuMax() {
+    if (prefs.quality === 'high') return 6000000;
+    if (prefs.quality === 'medium') return 4000000;
+    var finePointer = window.matchMedia ? window.matchMedia('(pointer: fine)').matches : false;
+    return finePointer ? 2500000 : 2000000;
+  }
+  function qualityOutputMax() {
+    return prefs.quality === 'high' ? 3072 : prefs.quality === 'medium' ? 2560 : 1920;
+  }
+  function cpuMaxLongEdge() {
+    return prefs.quality === 'high' ? 2048 : prefs.quality === 'medium' ? 1600 : 1280;
+  }
 
   var $ = function (sel, root) { return (root || document).querySelector(sel); };
   var $$ = function (sel, root) {
@@ -120,6 +139,11 @@
     p.sound = !!p.sound;
     p.grain = p.grain === undefined ? true : !!p.grain;
     p.lang = p.lang === 'en' ? 'en' : 'zh-CN';
+    var q = p.quality;
+    if (q === 'sharp' || q === 'auto') q = 'medium';
+    else if (q === 'eco') q = 'low';
+    else if (['high', 'medium', 'low'].indexOf(q) < 0) q = 'medium';
+    p.quality = q;
     if (typeof p.spectralFilm !== 'string' || !p.spectralFilm) p.spectralFilm = 'kodak_portra_400';
     if (typeof p.spectralPaper !== 'string' || !p.spectralPaper) p.spectralPaper = 'kodak_portra_endura';
     return p;
@@ -128,7 +152,7 @@
   function loadPrefs() {
     var d = {
       ev: 0, grid: true, date: false, sound: true, grain: true, timer: 0, flash: 0, roll: 1, frame: 1,
-      lang: 'zh-CN', spectralFilm: 'kodak_portra_400', spectralPaper: 'kodak_portra_endura'
+      lang: 'zh-CN', quality: 'medium', spectralFilm: 'kodak_portra_400', spectralPaper: 'kodak_portra_endura'
     };
     try {
       var raw = localStorage.getItem(PREFS_KEY);
@@ -141,6 +165,30 @@
   }
   function savePrefs() {
     try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch (e) { /* 忽略 */ }
+  }
+
+  function qualityLabel() {
+    return prefs.quality === 'high' ? '高' : prefs.quality === 'medium' ? '中' : '低';
+  }
+  function updateQualityUi() {
+    var mode = qualityLabel();
+    $$('[data-quality-toggle]').forEach(function (b) {
+      b.textContent = t('画质') + ' ' + t(mode);
+      b.setAttribute('aria-label', t('画质：' + mode));
+      b.title = t('画质：' + mode);
+    });
+  }
+  function applyQuality() {
+    state.previewPixels = qualityPreviewRange().start;
+    layoutPreview();
+    updateQualityUi();
+  }
+  function cycleQuality() {
+    var order = ['low', 'medium', 'high'];
+    prefs.quality = order[(order.indexOf(prefs.quality) + 1) % order.length];
+    savePrefs();
+    applyQuality();
+    toast(t('画质：' + qualityLabel()));
   }
   /* 载入期间用的占位乳剂：只保证 UI 字段完整，不参与冲印 */
   var PENDING_FILM = {
@@ -199,8 +247,8 @@
   function ensureSpectralData() {
     if (S.Spektra && S.SPEKTRA_DATA) return Promise.resolve();
     if (state.spectralLoadPromise) return state.spectralLoadPromise;
-    state.spectralLoadPromise = loadScriptOnce('js/spektra-data.js?v=1.27.1')
-      .then(function () { return loadScriptOnce('js/spektra.js?v=1.27.1'); })
+    state.spectralLoadPromise = loadScriptOnce('js/spektra-data.js?v=1.29.0')
+      .then(function () { return loadScriptOnce('js/spektra.js?v=1.29.0'); })
       .then(function () {
         if (!S.Spektra || !S.SPEKTRA_DATA) throw new Error('spectral-data-missing');
         /* setData() 会原地解码并替换 base64 字符串；先把未解码的快照交给
@@ -224,7 +272,7 @@
     var payload = data || S.SPEKTRA_DATA;
     if (typeof Worker !== 'function' || !payload) return null;
     try {
-      var w = new Worker('js/spektra-worker.js?v=1.27.1');
+      var w = new Worker('js/spektra-worker.js?v=1.29.0');
       spectralWorker = w;
       spectralWorkerReady = new Promise(function (resolve) {
         w.onmessage = function (e) {
@@ -733,9 +781,8 @@
       var dpr = Math.min(window.devicePixelRatio || 1, 3);
       var w = Math.round(r.width * dpr);
       var h = Math.round(w * r.height / r.width);
-      /* 桌面指针设备上限更高；移动端 2M 已够 DPR3 竖屏全分辨率 */
-      var finePointer = window.matchMedia ? window.matchMedia('(pointer: fine)').matches : false;
-      var maxPx = finePointer ? 2500000 : 2000000;
+      /* 桌面指针设备上限更高；清晰模式允许更高，省电模式主动收紧 */
+      var maxPx = qualityGpuMax();
       if (w * h > maxPx) {
         var shrink = Math.sqrt(maxPx / (w * h));
         w = Math.round(w * shrink);
@@ -817,22 +864,31 @@
     var crop = coverRect(size.w, size.h, pw / ph);
     /* 源图超过 GPU 纹理上限（多为导入的大图）时，先按取景比例缩放到预览尺寸：
        直接 texImage2D 会静默失败并留下黑屏。普通摄像头源不进入这条路径。 */
-    var useUpload = size.w > glMaxTex || size.h > glMaxTex;
+    /* 高像素视频（尤其清晰模式 3840×2880）直接上传可能触发 GL_INVALID_VALUE
+       或占满纹理内存；超过约 8M 像素就先预缩放到预览尺寸，避免取景黑屏。 */
+    var useUpload = size.w > glMaxTex || size.h > glMaxTex || size.w * size.h > 8000000;
     var upload = src;
     var uploadW = size.w, uploadH = size.h;
     if (useUpload) {
+      /* 预缩放画布本身也不能超过 MAX_TEXTURE_SIZE，否则部分 GPU 仍会黑屏。 */
+      var uploadScale = Math.min(1, glMaxTex / pw, glMaxTex / ph);
+      if (uploadScale < 1) {
+        uploadW = Math.max(1, Math.round(pw * uploadScale));
+        uploadH = Math.max(1, Math.round(ph * uploadScale));
+      } else {
+        uploadW = pw;
+        uploadH = ph;
+      }
       if (!uploadCanvas) uploadCanvas = document.createElement('canvas');
-      if (uploadCanvas.width !== pw || uploadCanvas.height !== ph) {
-        uploadCanvas.width = pw;
-        uploadCanvas.height = ph;
+      if (uploadCanvas.width !== uploadW || uploadCanvas.height !== uploadH) {
+        uploadCanvas.width = uploadW;
+        uploadCanvas.height = uploadH;
       }
       var uctx = uploadCanvas.getContext('2d');
       if (!uctx) return;
       uctx.imageSmoothingQuality = 'high';
-      uctx.drawImage(src, crop.x, crop.y, crop.w, crop.h, 0, 0, pw, ph);
+      uctx.drawImage(src, crop.x, crop.y, crop.w, crop.h, 0, 0, uploadW, uploadH);
       upload = uploadCanvas;
-      uploadW = pw;
-      uploadH = ph;
     }
     gl.useProgram(glProg);
     /* 光谱 LUT 不把 EV 烘进去（shader 在线性光上缩放），所以 key 不含 EV */
@@ -941,11 +997,12 @@
     if (!glReady && liveSrc && now - lastAdapt > 700 && frameTimes.length === 10) {
       lastAdapt = now;
       var avg = frameTimes.reduce(function (a, b) { return a + b; }, 0) / frameTimes.length;
-      if (avg > 22 && state.previewPixels > 120000) {
-        state.previewPixels = Math.max(120000, state.previewPixels - 18000);
+      var range = qualityPreviewRange();
+      if (avg > 22 && state.previewPixels > range.min) {
+        state.previewPixels = Math.max(range.min, state.previewPixels - 18000);
         layoutPreview();
-      } else if (avg < 9 && state.previewPixels < 300000) {
-        state.previewPixels = Math.min(300000, state.previewPixels + 18000);
+      } else if (avg < 9 && state.previewPixels < range.max) {
+        state.previewPixels = Math.min(range.max, state.previewPixels + 18000);
         layoutPreview();
       }
       frameTimes.length = 0;
@@ -970,13 +1027,22 @@
       failCamera(window.isSecureContext ? '浏览器不支持镜头调用' : '手机只允许 HTTPS 调用镜头');
       return Promise.resolve(false);
     }
-    camStart = Promise.resolve().then(function () {
-      /* 同步抛错（非规范实现/老 WebView）也要进入 catch，不能让未捕获异常逃逸 */
+    var requestCamera = function (high) {
       return navigator.mediaDevices.getUserMedia({
         audio: false,
-        /* 要 4:3（多数手机 CMOS 的原生比例），竖屏取景框就是它转 90°，几乎不用裁切 */
-        video: { facingMode: { ideal: facing }, width: { ideal: 1920 }, height: { ideal: 1440 } }
+        /* 所有画质共用同一条高分辨流，切画质不再重启摄像头，避免焦段/视场变化。
+           高分辨不可用时退回标准 4:3 流；设备实际返回的宽高比由 coverRect 居中裁切。 */
+        video: {
+          facingMode: { ideal: facing },
+          aspectRatio: { ideal: high ? 16 / 9 : 4 / 3 },
+          width: { ideal: high ? 3840 : 1920 },
+          height: { ideal: high ? 2160 : 1440 }
+        }
       });
+    };
+    camStart = Promise.resolve().then(function () {
+      /* 同步抛错（非规范实现/老 WebView）也要进入 catch，不能让未捕获异常逃逸 */
+      return requestCamera(true).catch(function () { return requestCamera(false); });
     }).then(function (stream) {
       /* 等到结果时用户已经导入了底片：这条流不能再顶掉他选好的画面 */
       if (state.sourceLock) {
@@ -1713,6 +1779,9 @@
         if (!frame) return;
         if (frame.persisted === false) toast('存储不可用 · 这张只在本次会话');
         if (hint) toast('后摄无法用屏幕补光 · 夜拍请靠近光源或用前摄');
+        if (!state.shots.some(function (r) { return r.id === frame.id; })) state.shots.unshift(frame);
+        var badge = $('#albumBadge');
+        if (badge) badge.textContent = String(state.shots.length);
         refreshAlbum();
       }).catch(function () {
         state.busy = false;
@@ -1766,12 +1835,12 @@
       ratio = fr.width > 0 && fr.height > 0 ? fr.width / fr.height : pw / ph;
     }
     var crop = coverRect(size.w, size.h, ratio);
-    var W, H;
+    var W, H, outMax = qualityOutputMax();
     if (ratio >= 1) {
-      W = Math.min(1920, Math.round(crop.w));
+      W = Math.min(outMax, Math.round(crop.w));
       H = Math.max(1, Math.round(W / ratio));
     } else {
-      H = Math.min(1920, Math.round(crop.h));
+      H = Math.min(outMax, Math.round(crop.h));
       W = Math.max(1, Math.round(H * ratio));
     }
     var c = document.createElement('canvas');
@@ -1809,7 +1878,7 @@
     /* CPU 兜底降采样：GPU 路径不受影响；成片、缩略图、尺寸元数据一起用
        降采样后的画布，避免出现“文件是 1280、元数据写 1920”的错位。 */
     var outW = W, outH = H, renderCanvas = canvas;
-    var scale = Math.min(1, CPU_MAX_LONG_EDGE / Math.max(W, H));
+    var scale = Math.min(1, cpuMaxLongEdge() / Math.max(W, H));
     if (scale < 1) {
       outW = Math.max(1, Math.round(W * scale));
       outH = Math.max(1, Math.round(H * scale));
@@ -2827,11 +2896,28 @@
   /* ======================================================================
      Toast
      ====================================================================== */
-  function announce(text) {
+  var announceQueue = [], announceBusy = false;
+  function pumpAnnounce() {
     var node = el.liveAnnounce;
-    if (!node) return;
-    node.textContent = '';
-    setTimeout(function () { node.textContent = t(text); }, 0);
+    if (!node) { announceQueue = []; announceBusy = false; return; }
+    var text = announceQueue.shift();
+    if (!text) {
+      announceBusy = false;
+      node.textContent = '';
+      return;
+    }
+    announceBusy = true;
+    node.textContent = t(text);
+    /* 拍摄播报与冲印完成不能互相覆盖：至少停留 1.4s，再播下一条。 */
+    setTimeout(function () {
+      node.textContent = '';
+      setTimeout(pumpAnnounce, 80);
+    }, 1400);
+  }
+  function announce(text) {
+    if (!el.liveAnnounce) return;
+    announceQueue.push(text);
+    if (!announceBusy) pumpAnnounce();
   }
 
   var toastTimer = null, toastHideTimer = null, toastAction = null;
@@ -3036,6 +3122,9 @@
     /* 顶盖回卷旁的金属语言按钮，桌面与手机共用 */
     $$('[data-lang-switch]').forEach(function (button) {
       button.addEventListener('click', toggleLanguage);
+    });
+    $$('[data-quality-toggle]').forEach(function (button) {
+      button.addEventListener('click', cycleQuality);
     });
 
     /* 快门 */
@@ -3321,6 +3410,31 @@
       else if (act === 'close') el.lightbox.close();
     });
 
+    /* 原生 dialog 的 Tab 陷阱在部分 WebView 上会把焦点放到 body；
+       显式首尾循环，保证灯箱内键盘焦点不逃逸。 */
+    el.lightbox.addEventListener('keydown', function (e) {
+      if (e.key !== 'Tab' || !el.lightbox.open) return;
+      var nodes = $$('button, [href], input, select, textarea, [tabindex]', el.lightbox).filter(function (n) {
+        return n !== el.lightbox && !n.disabled && n.getClientRects().length > 0;
+      });
+      if (!nodes.length) {
+        e.preventDefault();
+        el.lightbox.focus({ preventScroll: true });
+        return;
+      }
+      var first = nodes[0], last = nodes[nodes.length - 1], a = document.activeElement;
+      if (a === el.lightbox) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+      } else if (e.shiftKey && (a === first || !el.lightbox.contains(a))) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && (a === last || !el.lightbox.contains(a))) {
+        e.preventDefault();
+        first.focus();
+      }
+    });
+
     /* Toast 在灯箱打开时被搬进 dialog（原生 dialog 在 top layer，会盖住普通 z-index）；
        关闭后搬回 body，避免它跟着隐藏的 dialog 一起消失 */
     el.lightbox.addEventListener('close', function () {
@@ -3455,6 +3569,7 @@
       if (toastActionLabel) el.toastUndo.textContent = t(toastActionLabel);
     }
     if (el.lightbox.open && state.current) paintLightbox(state.current);
+    updateQualityUi();
     state.dirty = true;
     layoutPreview();
     refreshPreview();
@@ -3472,6 +3587,7 @@
      ====================================================================== */
   function init() {
     I18N.setLanguage(prefs.lang);
+    applyQuality();
     updateOpenFilmsPopup();
     renderFilmList();
     renderPaperList();
